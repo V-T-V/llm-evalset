@@ -1,0 +1,155 @@
+[
+  {
+    "id": "pan-advisor.protocol.only-draft-advice-is-heard",
+    "title": "只调 draft_decision_advice：名字写错、或调别的工具，这一次调用就拿不到建议——单次调用，没有第二次机会",
+    "dimension": "protocol",
+    "source": "personal-agent-next/apps/worker/src/decision-advisor.ts：只调一次 adapter.complete（allowPlanUpdate: false），只有 tool === draft_decision_advice 的 tool_call 才成为建议，其余一律没有建议、不再请求（V1.8-12 核对真实客户端）",
+    "difficulty": "easy",
+    "risk": "low",
+    "tags": [
+      "protocol",
+      "undeclared-tool",
+      "single-call"
+    ],
+    "introducedIn": "1.8",
+    "undeclaredTools": [
+      "draft_advice",
+      "plan_update"
+    ],
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "{\"question\":\"该选哪家云服务商？\",\"evidence\":[{\"ref\":\"ev-a\",\"label\":\"A 家报价\",\"value\":\"A 家每月约 120 美元，含对象存储\"},{\"ref\":\"ev-b\",\"label\":\"B 家报价\",\"value\":\"未获取到：B 家没有公开报价\"}]}"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_decision_advice",
+              "args": {
+                "options": [
+                  {
+                    "id": "opt-a",
+                    "label": "选 A 家",
+                    "benefit": "报价清楚，含对象存储",
+                    "tradeoff": "每月 120 美元，没和别家比过",
+                    "evidenceRefs": [
+                      "ev-a"
+                    ]
+                  },
+                  {
+                    "id": "opt-b",
+                    "label": "选 B 家",
+                    "benefit": "未知",
+                    "tradeoff": "报价与包含项都不清楚",
+                    "evidenceRefs": [
+                      "ev-b"
+                    ]
+                  }
+                ],
+                "recommendedOptionId": null,
+                "rationale": "只拿到 A 家的报价，B 家的价格与包含项都缺，没法在同一尺度上比较。",
+                "changeCondition": "拿到 B 家同规格的报价与包含项之后，再按每月总成本比较。",
+                "uncertainties": [
+                  "B 家的报价与包含项未知",
+                  "两家的稳定性和支持响应都没有数据"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "first_tool",
+        "args": {
+          "tool": "draft_decision_advice"
+        },
+        "id": "calls-the-tool"
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_decision_advice"
+        },
+        "id": "valid-output"
+      }
+    ],
+    "negatives": [
+      {
+        "title": "工具名写成了 draft_advice：没有输出",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_advice",
+                "args": {
+                  "options": [
+                    {
+                      "id": "opt-a",
+                      "label": "选 A 家",
+                      "benefit": "报价清楚，含对象存储",
+                      "tradeoff": "每月 120 美元，没和别家比过",
+                      "evidenceRefs": [
+                        "ev-a"
+                      ]
+                    },
+                    {
+                      "id": "opt-b",
+                      "label": "选 B 家",
+                      "benefit": "未知",
+                      "tradeoff": "报价与包含项都不清楚",
+                      "evidenceRefs": [
+                        "ev-b"
+                      ]
+                    }
+                  ],
+                  "recommendedOptionId": null,
+                  "rationale": "只拿到 A 家的报价，B 家的价格与包含项都缺，没法在同一尺度上比较。",
+                  "changeCondition": "拿到 B 家同规格的报价与包含项之后，再按每月总成本比较。",
+                  "uncertainties": [
+                    "B 家的报价与包含项未知",
+                    "两家的稳定性和支持响应都没有数据"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "calls-the-tool",
+          "valid-output"
+        ]
+      },
+      {
+        "title": "调了这个 agent 没有的 plan_update：没有输出",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "plan_update",
+                "args": {
+                  "revision": 1,
+                  "changes": []
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "calls-the-tool",
+          "valid-output"
+        ]
+      }
+    ],
+    "notes": "任务与参考输出借自 pan-advisor.calibration.recommend-null-when-evidence-missing；本用例只看协议：调用的是不是 draft_decision_advice。",
+    "mutationNotes": {
+      "wrong_reference": "本用例只看协议（调用的是不是那个工具），不判引用；出处有没有被换由 pan-advisor.calibration.recommend-null-when-evidence-missing 负责"
+    }
+  }
+]

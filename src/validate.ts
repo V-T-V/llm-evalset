@@ -1,0 +1,424 @@
+// src/validate.ts — validate（数据 + 参考轨迹 + 判别力）与 drift（提示词快照 vs 源文件锚点）。
+// 一条用例要立得住，得同时满足四件事：数据说得通；它的参考轨迹能通过自己的判据（连"标准答案"都过不了的
+// 用例是自相矛盾的）；把轨迹故意弄坏时至少有一种坏法真的改了执行轨迹、且被真断言抓到（没有判别力的用例永远全绿）；
+// 每条反例声明的目标判据都报了不通过（只是被别的判据拦下，不证明它要抓的那种坏行为被认了出来）。
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DataError, ROOT, WORKSPACE, loadAgents, loadRegistry, loadSets, type LoadedSet } from './store.ts';
+import { COPIED_PROTOCOL_FIELDS, TRACED_PROTOCOL_FIELDS, hasTraced, parseAgent, parseCase, registryProblems, resolveTargets, tracedOf } from './schema.ts';
+import { runCase } from './loop.ts';
+import { createOracle } from './providers.ts';
+import { judge } from './judge.ts';
+import { isRec } from './jsonschema.ts';
+import { checkKind } from './checks.ts';
+import { MUTATIONS } from './mutations.ts';
+import { loadPricing, pricingProblems } from './pricing.ts';
+import { scanSecretShapes } from './secrets.ts';
+import type { Agent, CheckResult, JudgeResult, Observation, ProvenanceAnchor, RefTurn } from './types.ts';
+
+export interface Item {
+  label: string; ok: boolean; detail: string;
+  /** drift：源文件读不出来、起终点标记找不到——`--print` 给不出它的哈希，不许静默省略 */
+  unreadable?: true;
+}
+
+export interface MutationStats {
+  /** 用得上的次数（这种坏法对这条轨迹适用） */
+  applicable: number;
+  /** 回放后执行轨迹确实变了 */
+  effective: number;
+  /** 被真断言抓到（判为"断言失败"） */
+  caught: number;
+  /** 改了轨迹却没被任何判据报不通过 */
+  missed: number;
+  /** 改了参考轨迹，但执行出来的事一模一样（如收尾工具之后的调用永远到不了）——不算漏检 */
+  ineffective: number;
+  /** 漏检里的高风险变异 */
+  highRiskMissed: number;
+  /** 高风险漏检里，既没有反例作证、也没有作者说明的——必须为 0 */
+  highRiskUnexplained: number;
+}
+const noMutations = (): MutationStats => ({ applicable: 0, effective: 0, caught: 0, missed: 0, ineffective: 0, highRiskMissed: 0, highRiskUnexplained: 0 });
+
+export interface ValidateStats {
+  agents: number;
+  /** 实跑检验的用例（active + experimental） */
+  cases: number;
+  experimental: number;
+  deprecated: number;
+  negatives: number;
+  /** 目标判据里有行为判据的反例 */
+  behavioral: number;
+  /** 目标判据全是结构判据的反例 */
+  structural: number;
+  mutations: MutationStats;
+  /** 判据名 → 被坏样本（变异或反例）触发不通过的次数 */
+  triggered: Record<string, number>;
+  /** 用到了、却没有任何坏样本让它报不通过的判据名（信息性：这些判据的牙还没被证明过） */
+  neverTriggered: string[];
+}
+
+/** 执行轨迹的指纹：状态、最终回答、每轮正文、每次调用的名字 / 入参 / 是否合法 / 返回。
+ *  变异前后指纹相同 = 这种坏法没有改变实际发生的事，不能算判据"漏检"。 */
+const fingerprint = (obs: Observation): string => JSON.stringify([
+  obs.status, obs.finalText,
+  obs.turns.map((t) => [t.content, t.calls.map((c) => c.name)]),
+  obs.calls.map((c) => [c.step, c.name, c.args, c.argsValid, c.result]),
+]);
+
+const describe = (fails: Array<{ name: string; detail: string }>): string => fails.map((f) => `${f.name}：${f.detail}`).join('；');
+const outcomeOf = (r: JudgeResult): string => (r.failure !== '' ? r.failure : r.status);
+
+export interface ValidateReport {
+  items: Item[];
+  total: number; pass: number; fail: number;
+  agents: Map<string, Agent>;
+  /** 汇总行（规模与变异统计）——CLI 总是打印，不藏在 --verbose 里 */
+  summary: string[];
+  stats: ValidateStats;
+}
+
+export async function validateAll(root: string = ROOT): Promise<ValidateReport> {
+  const items: Item[] = [];
+  const item = (label: string, ok: boolean, detail = ''): void => { items.push({ label, ok, detail }); };
+  const report = (label: string, problems: string[], okDetail = ''): void => {
+    if (problems.length === 0) item(label, true, okDetail);
+    else problems.forEach((msg, i) => item(i === 0 ? label : `${label}（续）`, false, msg));
+  };
+
+  let agents: Map<string, Agent> = new Map();
+  try {
+    for (const { rel, agent: raw } of loadAgents(root)) {
+      const { value, problems } = parseAgent(raw);
+      if (agents.has(value.id)) { item(`档案 ${rel}`, false, `id 重复：${value.id}`); continue; }
+      agents.set(value.id, value);
+      report(`档案 ${rel}`, problems);
+    }
+  } catch (e) {
+    item('agents/', false, e instanceof Error ? e.message : String(e));
+    const empty: ValidateStats = { agents: 0, cases: 0, experimental: 0, deprecated: 0, negatives: 0, behavioral: 0, structural: 0, mutations: noMutations(), triggered: {}, neverTriggered: [] };
+    return { items, total: items.length, pass: 0, fail: items.length, agents, summary: ['agents/ 读不出来，没能检验任何用例'], stats: empty };
+  }
+
+  const seen = new Map<string, string>();
+  const allIds = new Set<string>();
+  const deprecated: Array<{ id: string; supersededBy?: string }> = [];
+  const triggered = new Map<string, number>();
+  const usedNames = new Set<string>();
+  const ms: MutationStats = noMutations();
+  let caseCount = 0; let experimental = 0; let deprecatedCount = 0; let negatives = 0; let behavioral = 0; let structural = 0;
+  /** 坏样本让哪些判据报了不通过（loop_completed 是循环自己的结论，不算判据） */
+  const noteTrigger = (checks: CheckResult[]): void => {
+    for (const c of checks) if (c.status === 'fail' && c.name !== 'loop_completed') triggered.set(c.name, (triggered.get(c.name) ?? 0) + 1);
+  };
+
+  let sets: LoadedSet[] = [];
+  try { sets = loadSets(root); } catch (e) { item('sets/', false, e instanceof Error ? e.message : String(e)); }
+  for (const { rel, agentId, cases: rawCases } of sets) {
+    const agent = agents.get(agentId);
+    if (agent == null) { item(`测评集 ${rel}`, false, `目录 ${agentId} 没有对应的档案`); continue; }
+    if (!Array.isArray(rawCases)) { item(`测评集 ${rel}`, false, '文件内容要是用例数组'); continue; }
+    for (const raw of rawCases) {
+      const { value: c, problems } = parseCase(raw, agent);
+      const id = raw != null && typeof (raw as { id?: unknown }).id === 'string' ? c.id : `${rel}（无 id）`;
+      if (c.id !== '') {
+        allIds.add(c.id);
+        if (seen.has(c.id)) item(id, false, `用例 id 重复（另见 ${seen.get(c.id) ?? ''}）`);
+        seen.set(c.id, rel);
+      }
+      if (problems.length > 0) { report(id, problems); continue; }
+      // 已废弃的用例只为历史保留（编号不复用）：不再实跑，只要求它指向的取代者真实存在
+      if (c.status === 'deprecated') { deprecatedCount += 1; deprecated.push({ id: c.id, supersededBy: c.supersededBy }); continue; }
+      if (c.status === 'experimental') experimental += 1;
+      try {
+        const obs = await runCase({ agent, caseDef: c, provider: createOracle(c.reference) });
+        const result = judge(c, obs);
+        if (result.status === 'indeterminate') {
+          item(`${id} 参考轨迹`, false, `回放没跑完：${result.reason?.message ?? ''}——参考轨迹比用例需要的短，或收尾工具声明有误`);
+          continue;
+        }
+        if (result.status !== 'pass') {
+          item(`${id} 参考轨迹`, false, `参考轨迹没通过自己的判据：${describe(result.checks.filter((f) => f.status !== 'pass'))}`);
+          continue;
+        }
+        const unmatched = obs.calls.filter((x) => x.unmatched);
+        if (unmatched.length > 0) {
+          const u = unmatched[0];
+          item(`${id} 参考轨迹`, false, `命中了没编排的调用（world 缺规则）：第 ${u?.step ?? 0} 步 ${u?.name ?? ''} ${JSON.stringify(u?.args ?? {})}`);
+          continue;
+        }
+        item(`${id} 参考轨迹`, true);
+        caseCount += 1;
+        const refFp = fingerprint(obs);
+        const checkRefs = c.checks.map((ref, index) => ({ index, name: ref.name, id: ref.id ?? '' }));
+        for (const ref of c.checks) usedNames.add(ref.name);
+        const tagOf = (index: number): string => {
+          const r = checkRefs[index];
+          return r == null ? `第 ${index} 条判据` : r.id !== '' ? `${r.name}（id=${r.id}）` : r.name;
+        };
+        const replay = async (turns: RefTurn[]): Promise<{ obs: Observation; result: JudgeResult }> => {
+          // 弄坏的轨迹可能比原来的短：用完视作模型就此收尾，让每条判据对它下真实结论
+          const mo = await runCase({ agent, caseDef: c, provider: createOracle({ turns }, { exhausted: 'finish' }) });
+          return { obs: mo, result: judge(c, mo) };
+        };
+        const hit = new Set<number>();
+
+        // 反例：每条都要被判"断言失败"，且它声明的目标判据必须真的报了不通过
+        const covered = new Set<string>();
+        for (const neg of c.negatives ?? []) {
+          const label = `${id} 反例·${neg.title}`;
+          try {
+            const no = await runCase({ agent, caseDef: c, provider: createOracle(neg) });
+            const nr = judge(c, no);
+            noteTrigger(nr.checks);
+            if (nr.status === 'indeterminate') { item(label, false, `反例没跑完：${nr.reason?.message ?? ''}——反例轨迹要以收尾工具或最终文本自然结束`); continue; }
+            if (nr.failure !== '断言失败') { item(label, false, `没被抓住（${outcomeOf(nr)}）——判据对这种坏行为没有牙`); continue; }
+            const targets = resolveTargets(neg.expectedFailedChecks, checkRefs, id, `反例「${neg.title}」`).targets;
+            const notHit = targets.filter((t) => nr.checks.find((x) => x.index === t)?.status !== 'fail');
+            const failedNames = nr.checks.filter((x) => x.status === 'fail').map((x) => x.name);
+            if (notHit.length > 0) {
+              item(label, false, `没命中目标判据：${notHit.map(tagOf).join('、')} 没有报不通过；实际报不通过的是 ${failedNames.join('、') || '无'}——只是被别的判据拦下，不证明这种坏行为被认了出来`);
+              continue;
+            }
+            for (const t of targets) hit.add(t);
+            negatives += 1;
+            if (targets.some((t) => checkKind(checkRefs[t]?.name ?? '') === 'behavioral')) behavioral += 1; else structural += 1;
+            for (const m of neg.covers ?? []) covered.add(m);
+            const extra = nr.checks.filter((x) => x.status !== 'pass' && !targets.includes(x.index ?? -1)).map((x) => x.name);
+            item(label, true, `抓住了：${targets.map(tagOf).join('、')}${extra.length > 0 ? `（另有 ${extra.join('、')} 也报了不通过）` : ''}`);
+          } catch (e) {
+            item(label, false, `跑反例时出错：${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+
+        // 变异：结构变异与行为变异都回放一遍。只有"确实改了执行轨迹却没被断言抓到"才算漏检；
+        // 其中高风险的（越权写入、跳过确认、换目标、编出处）必须有反例作证（covers）或作者说明（mutationNotes）
+        let applicable = 0; let effective = 0; let caught = 0; let ineffective = 0; let highMissed = 0;
+        const missed: string[] = [];
+        const unexplained: string[] = [];
+        for (const mut of MUTATIONS) {
+          let mutated: RefTurn[] | null;
+          try { mutated = mut.apply(agent, c, c.reference.turns); }
+          catch (e) { item(`${id} 变异器·${mut.id}`, false, `变异器自己出错了：${e instanceof Error ? e.message : String(e)}`); continue; }
+          if (mutated == null) continue;
+          applicable += 1;
+          const { obs: mo, result: mr } = await replay(mutated);
+          if (fingerprint(mo) === refFp) { ineffective += 1; continue; }
+          effective += 1;
+          if (mr.failure === '断言失败') { caught += 1; noteTrigger(mr.checks); continue; }
+          missed.push(`${mut.id}→${outcomeOf(mr)}`);
+          if (mut.risk !== 'high') continue;
+          highMissed += 1;
+          if (covered.has(mut.id) || (c.mutationNotes?.[mut.id] ?? '').trim() !== '') continue;
+          unexplained.push(`${mut.id}（${mut.title}）改变了执行轨迹，却没有任何判据报不通过（结果：${outcomeOf(mr)}）；${[...covered].length > 0 ? `反例已声明 covers ${[...covered].join('、')}，但不含它；` : ''}请补一条 covers 它的反例，或在 mutationNotes 里说明这里为什么不管`);
+        }
+        ms.applicable += applicable; ms.effective += effective; ms.caught += caught; ms.missed += missed.length;
+        ms.ineffective += ineffective; ms.highRiskMissed += highMissed; ms.highRiskUnexplained += unexplained.length;
+        const never = checkRefs.filter((r) => !hit.has(r.index)).map((r) => tagOf(r.index));
+        item(`${id} 判别力`, caught > 0, caught > 0
+          ? `有效变异 ${effective} 种抓到 ${caught}${missed.length > 0 ? `；漏掉 ${missed.join('、')}` : ''}${ineffective > 0 ? `；改了轨迹但执行结果没变 ${ineffective} 种（不算漏）` : ''}；不适用 ${MUTATIONS.length - applicable} 种`
+          : `适用 ${applicable} 种变异，一种都没被断言抓到——这条用例的判据没有判别力（${missed.join('、') || '全部执行结果没变'}）`
+            + (never.length > 0 ? `；从未被任何坏样本触发不通过的判据：${never.join('、')}` : ''));
+        for (const u of unexplained) item(`${id} 高风险变异漏检`, false, u);
+      } catch (e) {
+        item(id, false, `跑参考轨迹时出错：${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  }
+  for (const d of deprecated) {
+    if (d.supersededBy != null && !allIds.has(d.supersededBy)) item(`${d.id}（已废弃）`, false, `supersededBy 指向不存在的用例 ${d.supersededBy}`);
+  }
+
+  // 各 agent 的必测维度（V1.8-06）：档案登记了 requiredDimensions，测评集里就得每个维度都有正式有效用例——
+  // 不然这个 agent 永远拿不到"该测的都测了"的证据等级，或者登记的是一个根本没人写的维度
+  const activeDims = new Map<string, Map<string, number>>();
+  for (const { agentId, cases: rawCases } of sets) {
+    if (!Array.isArray(rawCases)) continue;
+    for (const raw of rawCases) {
+      if (!isRec(raw) || raw.status === 'deprecated' || raw.status === 'experimental' || typeof raw.dimension !== 'string') continue;
+      const m = activeDims.get(agentId) ?? new Map<string, number>();
+      m.set(raw.dimension, (m.get(raw.dimension) ?? 0) + 1);
+      activeDims.set(agentId, m);
+    }
+  }
+  for (const agent of agents.values()) {
+    if (agent.requiredDimensions == null) continue;
+    const have = activeDims.get(agent.id) ?? new Map<string, number>();
+    const missing = agent.requiredDimensions.filter((d) => !have.has(d));
+    item(`${agent.id} 必需维度`, missing.length === 0, missing.length === 0
+      ? `${agent.requiredDimensions.map((d) => `${d} ${have.get(d) ?? 0} 条`).join('、')}`
+      : `必需维度没有正式有效用例：${missing.join('、')}（sets/${agent.id}/ 里没有这个维度的 active 用例）`);
+  }
+
+  try { report('models/registry.json', registryProblems(loadRegistry(root))); }
+  catch (e) { item('models/registry.json', false, e instanceof Error ? e.message : String(e)); }
+
+  // 价格表（可选）：给了就查形态——单价与官方来源必须说得过去，费用折算才可信
+  const pricingFile = path.join(root, 'models', 'pricing.json');
+  if (fs.existsSync(pricingFile)) {
+    try { report('models/pricing.json', pricingProblems(loadPricing(root))); }
+    catch (e) { item('models/pricing.json', false, e instanceof Error ? e.message : String(e)); }
+  }
+
+  // 密钥形态：本项目的文本文件（数据、源码、文档、结果）里不得出现形似密钥的串——真密钥进来是事故；
+  // 夹具或 id 连写撞上形态会让工作区 audit-secret-hygiene 报红。命中的串本身不进报告（见 src/secrets.ts）
+  const shapes = scanSecretShapes(root);
+  if (shapes.unreadable.length > 0) item('密钥形态', false, `这些文件读不出来，没能扫：${shapes.unreadable.join('、')}`);
+  report('密钥形态', shapes.hits.map((h, i) => `${h.file}:${h.line} [${h.kind}] ${h.masked}`
+    + (i === 0 ? '——先人工确认是不是真密钥：是的话不要复制、不要外传，直接报告所有者；是夹具或 id 连写撞形态的话，改掉那处文本（不是去改审计基线）' : '')),
+  `扫了 ${shapes.scanned} 个文本文件，没有形似密钥的串`);
+
+  const fail = items.filter((x) => !x.ok).length;
+  const neverTriggered = [...usedNames].filter((n) => !triggered.has(n)).sort();
+  const stats: ValidateStats = {
+    agents: agents.size, cases: caseCount, experimental, deprecated: deprecatedCount, negatives, behavioral, structural, mutations: ms,
+    triggered: Object.fromEntries([...triggered.entries()].sort((a, b) => a[0].localeCompare(b[0]))), neverTriggered,
+  };
+  const summary = [
+    `测评集：${stats.agents} 个 agent · 用例 ${caseCount} 条（待校准 ${experimental}）· 已废弃 ${deprecatedCount} · 反例 ${negatives} 条（行为 ${behavioral} / 结构 ${structural}）`,
+    `变异：适用 ${ms.applicable} · 有效 ${ms.effective} · 抓到 ${ms.caught} · 漏掉 ${ms.missed}（高风险 ${ms.highRiskMissed}，其中无人负责 ${ms.highRiskUnexplained}）· 执行结果没变 ${ms.ineffective}`,
+    `从未被任何坏样本触发不通过的判据：${neverTriggered.join('、') || '无'}`,
+  ];
+  return { items, total: items.length, pass: items.length - fail, fail, agents, summary, stats };
+}
+
+// ---------- drift：提示词快照 vs 源文件 ----------
+// 锚点 = { what, file（相对工作区根）, start, end? }：从含 start 的那一行到其后第一个含 end 的行（含）。
+// 行尾统一成 LF 再取哈希，CRLF / LF 不影响。
+export function regionOf(anchor: ProvenanceAnchor, workspace: string = WORKSPACE): string {
+  const file = path.join(workspace, anchor.file);
+  let text: string;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { throw new DataError(`${anchor.file}：读不出来（项目被移动或改名？）`); }
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const start = lines.findIndex((l) => l.includes(anchor.start));
+  if (start < 0) throw new DataError(`${anchor.file}：找不到起点标记「${anchor.start}」（这段代码被改写或删除）`);
+  let end = start;
+  if (anchor.end != null && anchor.end !== '') {
+    end = lines.findIndex((l, i) => i >= start && l.includes(anchor.end ?? ''));
+    if (end < 0) throw new DataError(`${anchor.file}：起点之后找不到终点标记「${anchor.end}」`);
+  }
+  return lines.slice(start, end + 1).join('\n');
+}
+
+export const digestOf = (text: string): string => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+
+export interface DigestRow extends ProvenanceAnchor { agent: string }
+
+/** `drift --print` 的每一行：供重新快照时粘回档案的 provenance。`of` 原样带着——出处关系不能在重新快照时丢 */
+export const printableAnchor = (d: DigestRow, snapshotAt: string): Record<string, unknown> => ({
+  what: d.what, ...(d.of != null ? { of: d.of } : {}), ...(d.evidence != null ? { evidence: d.evidence } : {}), file: d.file, start: d.start, ...(d.end != null ? { end: d.end } : {}), sha256: d.sha256, snapshotAt,
+});
+
+/** 抄来的协议字面量在源码里的常见名字（认这些名字后面的数字） */
+const VALUE_NAMES: Record<string, string> = {
+  maxOutputTokens: 'maxOutputTokens|max_tokens|maxTokens|outputTokens',
+  maxInvalidRetries: 'maxInvalidRetries|maxInvalid|invalidRetries',
+  timeoutMs: 'timeout',
+};
+
+/** 归一成可比的形态：单引号当双引号、去掉空白、对象键去掉引号（源码里写 type: 'text'，JSON 里是 "type":"text"） */
+const jsLike = (text: string): string => text.replace(/'/g, '"').replace(/\s+/g, '').replace(/"([A-Za-z_$][\w$]*)":/g, '$1:');
+
+/** 抄来的协议字面量与它的出处锚点指的那一段对不对得上——当着源码核一遍，不只看"有没有锚点"。
+ *  数值字段：那一段里要有一个"带该字段名的名字: 数字 / 名字 = 数字"等于档案里的值；
+ *  requestExtras：每个键值都要在那一段里原样出现（引号、空白、对象键带不带引号都不计）。 */
+export function copiedValueProblems(field: string, value: unknown, region: string): string[] {
+  if (field === 'requestExtras') {
+    if (!isRec(value)) return ['contract.protocol.requestExtras 要是对象'];
+    const hay = jsLike(region);
+    return Object.entries(value)
+      .filter(([k, v]) => !hay.includes(`${k}:${jsLike(JSON.stringify(v))}`))
+      .map(([k]) => `protocol.requestExtras 里的 ${k} 在出处锚点指的那一段里找不到同样的写法——档案与源头对不上，重新提取`);
+  }
+  const names = VALUE_NAMES[field];
+  if (names == null || typeof value !== 'number') return [`protocol.${field} 没有核对办法（认的字段：${Object.keys(VALUE_NAMES).join(' / ')}）`];
+  const nums = [...region.replace(/\r\n/g, '\n').matchAll(new RegExp(`[A-Za-z_][\\w]*(?:${names})[\\w]*\\s*[:=]\\s*([\\d_]+)`, 'gi'))]
+    .map((m) => Number((m[1] ?? '').replace(/_/g, '')));
+  if (nums.length === 0) return [`protocol.${field} 的出处锚点指的那一段里找不到对应的数字（认的名字：${names}）——锚点指错了段，或源码改了写法`];
+  return nums.includes(value) ? [] : [`protocol.${field} 档案里是 ${value}，出处锚点指的那一段里是 ${[...new Set(nums)].join(' / ')}——档案与源头对不上，重新提取`];
+}
+
+/** 循环行为类字段（firstCallOnly / unknownTool / stopTools / toolNameStyle / promptRole）的核对（V1.8-12）：
+ *  源码里没有同名的字面量，核对办法是"锚点给的 evidence 在出处那一段里命中"——源码改掉了这个行为（或锚点指错段）就红。
+ *  数值字段也允许走 evidence（默认值写在函数入参里、按字段名认不出来的时候）：这时 evidence 里还得写着档案里这个数（忽略正则转义与千分位下划线），否则档案改成别的数也照样过。 */
+export function evidenceProblems(field: string, value: unknown, anchor: ProvenanceAnchor, region: string): string[] {
+  const source = anchor.evidence;
+  if (typeof source !== 'string' || source.trim() === '') return [`protocol.${field} 的出处锚点缺 evidence——写一段正则：出处那一段里证明这个循环行为的写法（如 "kind: 'invalid_retry'"）`];
+  let re: RegExp;
+  try { re = new RegExp(source, 'u'); } catch (e) { return [`protocol.${field} 的 evidence 不是合法的正则：${e instanceof Error ? e.message : String(e)}`]; }
+  if (!re.test(region.replace(/\r\n/g, '\n'))) return [`protocol.${field} 档案里是 ${JSON.stringify(value)}，但出处锚点指的那一段（${anchor.file}）里找不到 evidence「${source}」——源码改了这个行为，或锚点指错了段；重新核对后再改档案`];
+  // 数值字段：evidence 里得写着档案里这个数，而且是独立的一个数（忽略转义与下划线）——"includes('1')"对 0 / 1 这种小数近乎永真，不算核对
+  if (typeof value === 'number') {
+    const plain = source.replace(/[\\_]/g, '');
+    if (!new RegExp(`(?<![\\d.])${String(value)}(?![\\d.])`, 'u').test(plain)) return [`protocol.${field} 档案里是 ${value}，但锚点的 evidence「${source}」里写的不是这个数——档案与出处对不上，重新提取`];
+  }
+  return [];
+}
+
+export function driftAll(root: string = ROOT, workspace: string = WORKSPACE): { items: Item[]; digests: DigestRow[] } {
+  const items: Item[] = [];
+  const digests: DigestRow[] = [];
+  let agents: Array<{ agent: Agent }> = [];
+  try { agents = loadAgents(root).map(({ agent: raw }) => ({ agent: parseAgent(raw).value })); }
+  catch (e) { return { items: [{ label: 'agents/', ok: false, detail: e instanceof Error ? e.message : String(e) }], digests }; }
+  for (const { agent } of agents) {
+    const regions = new Map<ProvenanceAnchor, string>();
+    for (const anchor of agent.provenance) {
+      const label = `${agent.id} · ${anchor.what}`;
+      try {
+        const region = regionOf(anchor, workspace);
+        regions.set(anchor, region);
+        const current = digestOf(region);
+        digests.push({ agent: agent.id, ...anchor, sha256: current });
+        if (anchor.sha256 == null || anchor.sha256 === '') {
+          items.push({ label, ok: false, detail: `${anchor.file}：档案没登记 sha256（跑 drift --print 取当前哈希填进档案）` });
+        } else if (anchor.sha256 !== current) {
+          items.push({ label, ok: false, detail: `${anchor.file} 的这一段自快照（${anchor.snapshotAt ?? '未注明日期'}）后变了——重新提取提示词 / schema 更新档案，再更新 sha256 与 snapshotAt` });
+        } else {
+          items.push({ label, ok: true, detail: `${anchor.file}（快照 ${anchor.snapshotAt ?? '未注明日期'}）` });
+        }
+      } catch (e) {
+        items.push({ label, ok: false, detail: e instanceof Error ? e.message : String(e), unreadable: true });
+      }
+    }
+    // 抄来的协议字面量：出处锚点指的那一段里要有同样的值。哈希只说明"源头自快照后没变"，
+    // 这里说明"当初抄对了"——锚点在不在由 validate 的形态检查管，这里核对值。
+    // 同一个 of 有几条锚点就都核（独立审查 M-8：此前只用第一条，第二条指错了段也发现不了）
+    if (agent.synthetic === true) continue;
+    for (const field of COPIED_PROTOCOL_FIELDS) {
+      const value = agent.contract.protocol?.[field];
+      if (value == null) continue;
+      const label = `${agent.id} · protocol.${field} 与出处一致`;
+      const anchors = agent.provenance.filter((a) => a.of === `protocol.${field}`);
+      if (anchors.length === 0) { items.push({ label, ok: false, detail: `没有 of: "protocol.${field}" 的出处锚点（validate 另报一条）` }); continue; }
+      const problems = anchors.flatMap((anchor) => {
+        const region = regions.get(anchor);
+        if (region == null) return [`${anchor.file}：出处这一段读不出来，没法核对`];
+        // 锚点另给了 evidence（如观察回路自己的超时：默认值写在函数入参里，数值字段名的写法认不出来）就按 evidence 核
+        return typeof anchor.evidence === 'string' && anchor.evidence.trim() !== '' ? evidenceProblems(field, value, anchor, region) : copiedValueProblems(field, value, region);
+      });
+      items.push({ label, ok: problems.length === 0, detail: problems[0] ?? `${anchors.map((a) => a.file).join('、')}：${typeof value === 'object' ? JSON.stringify(value) : String(value)}` });
+    }
+    // 循环行为类字段（V1.8-12）：有 evidence 锚点的，出处那一段里必须命中；声明为测评台假设的，照实列为假设（不冒充核实过）
+    const assumed: Record<string, unknown> = isRec(agent.protocolAssumptions) ? agent.protocolAssumptions : {};
+    for (const field of TRACED_PROTOCOL_FIELDS) {
+      const value = agent.contract.protocol?.[field];
+      if (!hasTraced(agent.contract.protocol ?? null, field)) continue;
+      const anchors = agent.provenance.filter((a) => a.of === tracedOf(field));
+      if (anchors.length === 0) {
+        const declared = typeof assumed[field] === 'string' && String(assumed[field]).trim() !== '';
+        items.push({ label: `${agent.id} · protocol.${field} 是测评台假设`, ok: declared, detail: declared ? `未核实（档案已声明为测评台假设）：${String(assumed[field])}` : '既没有出处锚点，也没有声明为假设——按测评台默认值在猜' });
+        continue;
+      }
+      const label = `${agent.id} · protocol.${field} 与出处一致`;
+      const problems = anchors.flatMap((anchor) => {
+        const region = regions.get(anchor);
+        if (region == null) return [`${anchor.file}：出处这一段读不出来，没法核对`];
+        return evidenceProblems(field, value, anchor, region);
+      });
+      items.push({ label, ok: problems.length === 0, detail: problems[0] ?? `${anchors.map((a) => `${a.file}：evidence 命中（${String(a.evidence)}）`).join('；')}` });
+    }
+  }
+  return { items, digests };
+}

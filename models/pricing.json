@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "currency": "USD",
+  "checkedAt": "2026-12-25",
+  "unit": "per 1M tokens",
+  "sources": [
+    { "provider": "z.ai", "url": "https://docs.z.ai/guides/overview/pricing", "note": "页面最后更新 2026-12-02" },
+    { "provider": "deepseek", "url": "https://api-docs.deepseek.com/quick_start/pricing" }
+  ],
+  "per1m": {
+    "glm-5.4": { "input": 1.4, "cacheHit": 0.26, "output": 4.4 },
+    "glm-5.3": { "input": 1.4, "cacheHit": 0.26, "output": 4.4 },
+    "glm-5.3-flash": { "input": 0.15, "cacheHit": 0.03, "output": 0.5 },
+    "deepseek-flash": { "input": 0.3, "cacheHit": 0.006, "output": 1.2, "note": "按 peak 价折算（最贵档）；off-peak 减半：cache-hit $0.003 / cache-miss $0.15 / 输出 $0.6。peak = UTC 周一至周五 01:00–04:00 与 06:00–10:00，其余为 off-peak" }
+  },
+  "notes": [
+    "glm 系列在本测评台经 GLM Coding Plan 的订阅端点调用：配额内边际成本为 0。本表是官方 API 列价，只用作费用上界与跨模型相对比较，不是所有者的实际账单。",
+    "deepseek-chat 在当前官方价格页已不再列出（页面只登 deepseek-flash 与 deepseek-v4-pro）：它没有可核实的价格，费用一律记「未知」，不拿 deepseek-flash 的价格冒充。"
+  ]
+}

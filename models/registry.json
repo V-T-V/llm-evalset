@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "id": "glm-5.4",
+      "provider": "openai-compat",
+      "baseUrl": "https://api.z.ai/api/coding/paas/v4",
+      "model": "glm-5.4",
+      "apiKeyEnv": "LLM_EVAL_GLM_API_KEY",
+      "note": "智谱 GLM Coding Plan · OpenAI 兼容端点；国内写法 https://open.bigmodel.cn/api/coding/paas/v4"
+    },
+    {
+      "id": "glm-5.3",
+      "provider": "openai-compat",
+      "baseUrl": "https://api.z.ai/api/coding/paas/v4",
+      "model": "glm-5.3",
+      "apiKeyEnv": "LLM_EVAL_GLM_API_KEY",
+      "note": "同套餐上一代；研究笔记里「机械任务先用它」的参照"
+    },
+    {
+      "id": "glm-5.3-flash",
+      "provider": "openai-compat",
+      "baseUrl": "https://api.z.ai/api/coding/paas/v4",
+      "model": "glm-5.3-flash",
+      "apiKeyEnv": "LLM_EVAL_GLM_API_KEY",
+      "note": "同套餐轻量档；成本下限的参照"
+    },
+    {
+      "id": "deepseek-flash",
+      "provider": "openai-compat",
+      "baseUrl": "https://api.deepseek.com",
+      "model": "deepseek-flash",
+      "apiKeyEnv": "LLM_EVAL_DEEPSEEK_API_KEY",
+      "note": "旗舰当前默认模型名（personal-agent-next/apps/worker/src/main.ts）"
+    },
+    {
+      "id": "deepseek-chat",
+      "provider": "openai-compat",
+      "baseUrl": "https://api.deepseek.com",
+      "model": "deepseek-chat",
+      "apiKeyEnv": "LLM_EVAL_DEEPSEEK_API_KEY",
+      "note": "旗舰真实模型冒烟与旧版 personal-agent 用的模型名"
+    }
+  ],
+  "notes": [
+    "这里只登记名字、端点与环境变量的名字；apiKeyEnv 指向的变量由所有者在跑测的进程环境里自己设，系统不读任何 .env 文件，也不把值写到任何地方。",
+    "要改用已有的环境变量名，直接改 apiKeyEnv 即可——是否复用别处的凭证是所有者的决定（Key 铁律）。",
+    "可选的 price 字段（每百万 token 的输入 / 缓存命中输入 / 输出单价、币种、asOf 日期与来源）本登记册没有填：没有核实过的价格不登记，报告只给 token 数。"
+  ]
+}

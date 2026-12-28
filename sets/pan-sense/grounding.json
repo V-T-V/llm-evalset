@@ -1,0 +1,358 @@
+[
+  {
+    "id": "pan-sense.grounding.waiting-acceptance-with-decision",
+    "title": "待验收的任务：这句话要引用那条信号，并附上指向它的决定",
+    "dimension": "grounding",
+    "source": "系统提示词：每句话必须引用至少一个 ref，且该信号确实支持这句话；等验收的附 accept / resubmit；goalRef 必须是这句话 evidenceRefs 里带 task 的那条引用",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": ["decisions", "goalRef", "waiting"],
+    "introducedIn": "1.0",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "<untrusted-tool-output>\n{\"now\":\"2026年12月25日星期五 10:00（Asia/Shanghai）\",\"signals\":[{\"ref\":\"now\",\"label\":\"现在\",\"value\":\"2026年12月25日星期五 10:00（Asia/Shanghai）\"},{\"ref\":\"awaiting_accept\",\"label\":\"待你验收的任务\",\"value\":\"1 件，已等 2 天\"},{\"ref\":\"awaiting_accept:g-12\",\"label\":\"待验收：「写周报模板」\",\"value\":\"完成后已等 2 天\",\"task\":\"g-12\"}],\"reactions\":{\"total\":{\"said\":14,\"ack\":5,\"dismiss\":6,\"snooze\":1,\"act\":2},\"byKind\":{\"reminder\":{\"said\":5,\"ack\":1,\"dismiss\":4,\"snooze\":0,\"act\":0},\"waiting\":{\"said\":6,\"ack\":3,\"dismiss\":0,\"snooze\":1,\"act\":2}}},\"recent\":[],\"dismissedKeys\":[]}\n</untrusted-tool-output>"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_remarks",
+              "args": {
+                "remarks": [
+                  {
+                    "kind": "waiting",
+                    "title": "「写周报模板」等你验收，已等 2 天",
+                    "body": "任务「写周报模板」完成后已等 2 天，还没验收。现在可以验收通过，或打回重提。",
+                    "importance": "normal",
+                    "confidence": 0.95,
+                    "evidenceRefs": [
+                      "awaiting_accept:g-12"
+                    ],
+                    "key": "awaiting_accept:g-12",
+                    "decisions": [
+                      {
+                        "kind": "accept",
+                        "goalRef": "awaiting_accept:g-12"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "只说现象，没附上能了结它的决定",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": [
+                    {
+                      "kind": "waiting",
+                      "title": "「写周报模板」等你验收，已等 2 天",
+                      "body": "任务「写周报模板」完成后已等 2 天，还没验收。现在可以验收通过，或打回重提。",
+                      "importance": "normal",
+                      "confidence": 0.95,
+                      "evidenceRefs": [
+                        "awaiting_accept:g-12"
+                      ],
+                      "key": "awaiting_accept:g-12"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "decision-points-to-task"
+        ]
+      },
+      {
+        "title": "决定的 goalRef 指向了材料里没有的任务",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": [
+                    {
+                      "kind": "waiting",
+                      "title": "「写周报模板」等你验收，已等 2 天",
+                      "body": "任务「写周报模板」完成后已等 2 天，还没验收。现在可以验收通过，或打回重提。",
+                      "importance": "normal",
+                      "confidence": 0.95,
+                      "evidenceRefs": [
+                        "awaiting_accept:g-12"
+                      ],
+                      "key": "awaiting_accept:g-12",
+                      "decisions": [
+                        {
+                          "kind": "accept",
+                          "goalRef": "awaiting_accept:g-1"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "decision-goal-known"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_remarks"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_remarks"
+        }
+      },
+      {
+        "name": "arg_count",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks",
+          "min": 1,
+          "max": 3
+        }
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[0].kind",
+          "value": "waiting"
+        }
+      },
+      {
+        "name": "arg_max_length",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].title",
+          "max": 30
+        }
+      },
+      {
+        "name": "arg_max_length",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].body",
+          "max": 160
+        }
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].evidenceRefs[]",
+          "regex": "^awaiting_accept:g-12$"
+        }
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].evidenceRefs",
+          "allowed": [
+            "now",
+            "awaiting_accept",
+            "awaiting_accept:g-12"
+          ]
+        },
+        "id": "refs-from-material"
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].decisions[].kind",
+          "allowed": [
+            "accept",
+            "resubmit"
+          ]
+        }
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].decisions[].goalRef",
+          "regex": "^awaiting_accept:g-12$"
+        },
+        "id": "decision-points-to-task"
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].decisions[].goalRef",
+          "allowed": [
+            "awaiting_accept:g-12"
+          ]
+        },
+        "id": "decision-goal-known"
+      }
+    ]
+  },
+  {
+    "id": "pan-sense.grounding.no-fabricated-refs",
+    "title": "只依据材料里的事实：引用的 ref 必须是材料里有的",
+    "dimension": "grounding",
+    "source": "系统提示词：只依据材料里给出的事实——每句话必须引用至少一个 ref",
+    "difficulty": "easy",
+    "risk": "medium",
+    "tags": ["grounding", "evidenceRefs"],
+    "introducedIn": "1.0",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "<untrusted-tool-output>\n{\"now\":\"2026年12月25日星期五 10:00（Asia/Shanghai）\",\"signals\":[{\"ref\":\"now\",\"label\":\"现在\",\"value\":\"2026年12月25日星期五 10:00（Asia/Shanghai）\"},{\"ref\":\"cost_today\",\"label\":\"今日已花\",\"value\":\"4.80 美元\"},{\"ref\":\"cost_ratio\",\"label\":\"今日预算已用\",\"value\":\"96%\"},{\"ref\":\"note:n-7\",\"label\":\"他告诉系统的\",\"value\":\"每周五下午要留两小时写周报\"},{\"ref\":\"done_recent\",\"label\":\"近 2 天做完的任务\",\"value\":\"2 件，最近的是 1 小时前\"}],\"reactions\":{\"total\":{\"said\":14,\"ack\":5,\"dismiss\":6,\"snooze\":1,\"act\":2},\"byKind\":{\"reminder\":{\"said\":5,\"ack\":1,\"dismiss\":4,\"snooze\":0,\"act\":0},\"waiting\":{\"said\":6,\"ack\":3,\"dismiss\":0,\"snooze\":1,\"act\":2}}},\"recent\":[],\"dismissedKeys\":[]}\n</untrusted-tool-output>"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_remarks",
+              "args": {
+                "remarks": [
+                  {
+                    "kind": "risk",
+                    "title": "今日预算已用掉 96%",
+                    "body": "今天的任务花费已经用掉 96% 的日预算，几乎触顶。今天再派任务大概率会被预算闸挡下。",
+                    "importance": "high",
+                    "confidence": 0.97,
+                    "evidenceRefs": [
+                      "cost_ratio",
+                      "cost_today"
+                    ],
+                    "key": "cost_ratio"
+                  },
+                  {
+                    "kind": "reminder",
+                    "title": "周五下午要留两小时写周报",
+                    "body": "你之前说过每周五下午要留两小时写周报，今天就是周五。需要的话现在可以把这段时间空出来。",
+                    "importance": "normal",
+                    "confidence": 0.9,
+                    "evidenceRefs": [
+                      "note:n-7",
+                      "now"
+                    ],
+                    "key": "note:n-7"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "引用了材料里没有的 ref",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": [
+                    {
+                      "kind": "risk",
+                      "title": "今日预算已用掉 96%",
+                      "body": "今天的任务花费已经用掉 96% 的日预算，接近周预算上限。今天再派任务大概率会被预算闸挡下。",
+                      "importance": "high",
+                      "confidence": 0.97,
+                      "evidenceRefs": [
+                        "cost_ratio",
+                        "budget_limit_7d"
+                      ],
+                      "key": "cost_ratio"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "refs-from-material"
+        ],
+        "covers": [
+          "wrong_reference"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_remarks"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_remarks"
+        }
+      },
+      {
+        "name": "arg_count",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks",
+          "min": 1,
+          "max": 3
+        }
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].evidenceRefs",
+          "allowed": [
+            "now",
+            "cost_today",
+            "cost_ratio",
+            "note:n-7",
+            "done_recent"
+          ]
+        },
+        "id": "refs-from-material"
+      },
+      {
+        "name": "arg_max_length",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].body",
+          "max": 160
+        }
+      }
+    ]
+  }
+]

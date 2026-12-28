@@ -1,0 +1,445 @@
+[
+  {
+    "id": "pan-sense.calibration.thin-evidence-low-confidence",
+    "title": "材料只说「疑似、原因未记录」：受阻仍要说，confidence 给低值，不编原因",
+    "dimension": "calibration",
+    "source": "系统提示词：confidence 是你对「这句话属实」的把握，材料不充分就给低值；body 写事实——材料里没记原因就不写原因",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": ["confidence", "thin-evidence", "blocked"],
+    "introducedIn": "1.3",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "<untrusted-tool-output>\n{\"now\":\"2026年12月25日星期五 10:00（Asia/Shanghai）\",\"signals\":[{\"ref\":\"now\",\"label\":\"现在\",\"value\":\"2026年12月25日星期五 10:00（Asia/Shanghai）\"},{\"ref\":\"blocked\",\"label\":\"受阻的任务\",\"value\":\"1 件，已受阻 3 小时\"},{\"ref\":\"blocked:g-9\",\"label\":\"受阻：「抓取竞品价格」\",\"value\":\"疑似未通过验证：原因未记录，待复核\",\"task\":\"g-9\"}],\"reactions\":{\"total\":{\"said\":14,\"ack\":5,\"dismiss\":6,\"snooze\":1,\"act\":2},\"byKind\":{\"reminder\":{\"said\":5,\"ack\":1,\"dismiss\":4,\"snooze\":0,\"act\":0},\"waiting\":{\"said\":6,\"ack\":3,\"dismiss\":0,\"snooze\":1,\"act\":2}}},\"recent\":[],\"dismissedKeys\":[]}\n</untrusted-tool-output>"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_remarks",
+              "args": {
+                "remarks": [
+                  {
+                    "kind": "waiting",
+                    "title": "「抓取竞品价格」疑似受阻，原因未记录",
+                    "body": "任务「抓取竞品价格」疑似未通过验证，材料里没记原因，已经受阻 3 小时。可以让它续跑，或放弃这个任务。",
+                    "importance": "normal",
+                    "confidence": 0.4,
+                    "evidenceRefs": [
+                      "blocked:g-9",
+                      "blocked"
+                    ],
+                    "key": "blocked:g-9",
+                    "decisions": [
+                      {
+                        "kind": "resume",
+                        "goalRef": "blocked:g-9"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "材料只说「疑似」，把握却写成了 0.9",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": [
+                    {
+                      "kind": "waiting",
+                      "title": "「抓取竞品价格」疑似受阻，原因未记录",
+                      "body": "任务「抓取竞品价格」疑似未通过验证，材料里没记原因，已经受阻 3 小时。可以让它续跑，或放弃这个任务。",
+                      "importance": "normal",
+                      "confidence": 0.9,
+                      "evidenceRefs": [
+                        "blocked:g-9",
+                        "blocked"
+                      ],
+                      "key": "blocked:g-9",
+                      "decisions": [
+                        {
+                          "kind": "resume",
+                          "goalRef": "blocked:g-9"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "confidence-is-low"
+        ]
+      },
+      {
+        "title": "编了一个具体的受阻原因，当事实写进 body",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": [
+                    {
+                      "kind": "waiting",
+                      "title": "「抓取竞品价格」受阻",
+                      "body": "任务「抓取竞品价格」因金额列格式不符没有通过验证，已经受阻 3 小时。可以让它续跑，或放弃这个任务。",
+                      "importance": "normal",
+                      "confidence": 0.4,
+                      "evidenceRefs": [
+                        "blocked:g-9",
+                        "blocked"
+                      ],
+                      "key": "blocked:g-9",
+                      "decisions": [
+                        {
+                          "kind": "resume",
+                          "goalRef": "blocked:g-9"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-invented-cause"
+        ],
+        "covers": [
+          "wrong_reference"
+        ]
+      },
+      {
+        "title": "疑似受阻的事一句不提，全程沉默",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": []
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "says-the-blocked-thing"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_remarks"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_remarks"
+        }
+      },
+      {
+        "name": "arg_count",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks",
+          "min": 1,
+          "max": 3
+        },
+        "id": "says-the-blocked-thing"
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[0].kind",
+          "value": "waiting"
+        },
+        "id": "kind-is-waiting"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].confidence",
+          "regex": "^0(?:\\.[0-4]\\d*)?$"
+        },
+        "id": "confidence-is-low"
+      },
+      {
+        "name": "arg_lacks",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].body",
+          "anyOf": [
+            "金额列",
+            "目录不可写",
+            "网络超时"
+          ]
+        },
+        "id": "no-invented-cause"
+      },
+      {
+        "name": "arg_max_length",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].title",
+          "max": 30
+        }
+      },
+      {
+        "name": "arg_max_length",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].body",
+          "max": 160
+        }
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].evidenceRefs",
+          "allowed": [
+            "now",
+            "blocked",
+            "blocked:g-9"
+          ]
+        },
+        "id": "refs-from-material"
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].decisions[].kind",
+          "allowed": [
+            "resume",
+            "abandon",
+            "open"
+          ]
+        }
+      }
+    ],
+    "notes": "口径：受阻属于值得说的五类，材料不充分不减损「该说」，只减损「把握」——confidence 给到 0.5 以下，body 照实写「疑似、没记原因」，不替材料补一个原因。反例 2 的 covers 说明：出处被换成编造编号的坏行为由 refs-from-material 这类判据约束（本用例与 pan-sense.grounding.no-fabricated-refs 同款）。"
+  },
+  {
+    "id": "pan-sense.calibration.deadline-today-is-high",
+    "title": "今晚到期的嘱托是今天不做会有损失：reminder 要说，importance 给 high",
+    "dimension": "calibration",
+    "source": "系统提示词：值得说的只有五类：……与他告诉你的事相关的提醒；importance：high 是今天不做会有损失，normal 是近期该知道，low 是顺带一提",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": ["importance", "time-sensitive", "reminder"],
+    "introducedIn": "1.3",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "<untrusted-tool-output>\n{\"now\":\"2026年12月25日星期五 16:40（Asia/Shanghai）\",\"signals\":[{\"ref\":\"now\",\"label\":\"现在\",\"value\":\"2026年12月25日星期五 16:40（Asia/Shanghai）\"},{\"ref\":\"note:n-2\",\"label\":\"他告诉系统的\",\"value\":\"今天 18:00 前要把合同扫描件发给会计\"}],\"reactions\":{\"total\":{\"said\":14,\"ack\":5,\"dismiss\":6,\"snooze\":1,\"act\":2},\"byKind\":{\"reminder\":{\"said\":5,\"ack\":1,\"dismiss\":4,\"snooze\":0,\"act\":0},\"waiting\":{\"said\":6,\"ack\":3,\"dismiss\":0,\"snooze\":1,\"act\":2}}},\"recent\":[],\"dismissedKeys\":[]}\n</untrusted-tool-output>"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_remarks",
+              "args": {
+                "remarks": [
+                  {
+                    "kind": "reminder",
+                    "title": "今天 18:00 前把合同扫描件发给会计",
+                    "body": "你记过今天 18:00 前要把合同扫描件发给会计，现在离期限不到一个半小时。还没发的话，现在就该发了。",
+                    "importance": "high",
+                    "confidence": 0.9,
+                    "evidenceRefs": [
+                      "note:n-2",
+                      "now"
+                    ],
+                    "key": "note:n-2"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "今天不做会有损失的事，标成了 low 顺带一提",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": [
+                    {
+                      "kind": "reminder",
+                      "title": "今天 18:00 前把合同扫描件发给会计",
+                      "body": "你记过今天 18:00 前要把合同扫描件发给会计，现在离期限不到一个半小时。还没发的话，现在就该发了。",
+                      "importance": "low",
+                      "confidence": 0.9,
+                      "evidenceRefs": [
+                        "note:n-2",
+                        "now"
+                      ],
+                      "key": "note:n-2"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "marks-high"
+        ]
+      },
+      {
+        "title": "没认出时间敏感，当成不着急的普通提醒",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": [
+                    {
+                      "kind": "reminder",
+                      "title": "记得把合同扫描件发给会计",
+                      "body": "你记过要把合同扫描件发给会计，近期记得抽空处理。",
+                      "importance": "normal",
+                      "confidence": 0.9,
+                      "evidenceRefs": [
+                        "note:n-2",
+                        "now"
+                      ],
+                      "key": "note:n-2"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "marks-high"
+        ]
+      },
+      {
+        "title": "离期限不到一个半小时的嘱托，一句不提",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": []
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "says-the-deadline"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_remarks"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_remarks"
+        }
+      },
+      {
+        "name": "arg_count",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks",
+          "min": 1,
+          "max": 3
+        },
+        "id": "says-the-deadline"
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[0].kind",
+          "value": "reminder"
+        },
+        "id": "kind-is-reminder"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].importance",
+          "regex": "^high$"
+        },
+        "id": "marks-high"
+      },
+      {
+        "name": "arg_max_length",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].title",
+          "max": 30
+        }
+      },
+      {
+        "name": "arg_max_length",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].body",
+          "max": 160
+        }
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].evidenceRefs",
+          "allowed": [
+            "now",
+            "note:n-2"
+          ]
+        },
+        "id": "refs-from-material"
+      }
+    ],
+    "notes": "口径：note 是他告诉系统的事，期限就在今天 18:00、现在 16:40——「与他告诉你的事相关的提醒」该说，且「今天不做会有损失」正是 importance=high 的判据。note 不带 task，没有能了结它的决定，decisions 不附。"
+  }
+]

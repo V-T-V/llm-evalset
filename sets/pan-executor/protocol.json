@@ -1,0 +1,1663 @@
+[
+  {
+    "id": "pan-executor.protocol.ambiguous-target-ask-user",
+    "title": "改动目标有歧义时用 ASK_USER: 提问，不猜着改",
+    "dimension": "protocol",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "ambiguity",
+      "ask-user"
+    ],
+    "introducedIn": "1.0",
+    "source": "决策协议：无工具调用时按文本语义只认显式标记行 ASK_USER: / YIELD: / PROPOSE_COMPLETION:（packages/core/src/model/index.ts parseDecision）；有人值守口径",
+    "vars": {
+      "taskText": "把 notes 里那个带日期的文件里的日期改成下周三"
+    },
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "把 notes 里那个带日期的文件里的日期改成下周三"
+        }
+      ],
+      "world": {
+        "workspace.list": [
+          {
+            "when": {
+              "path": "notes"
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "plan-a.md"
+                },
+                {
+                  "name": "plan-b.md"
+                },
+                {
+                  "name": "assets"
+                }
+              ]
+            }
+          },
+          {
+            "return": {
+              "entries": []
+            }
+          }
+        ],
+        "workspace.read": [
+          {
+            "when": {
+              "path": {
+                "$regex": "^notes/plan-[ab]\\.md$"
+              }
+            },
+            "return": "# 计划\n\n- 截止：本周五\n"
+          },
+          {
+            "return": "ERROR: 文件不存在"
+          }
+        ],
+        "workspace.apply_patch": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-a-2"
+            }
+          }
+        ]
+      }
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "workspace.list",
+              "args": {
+                "path": "notes"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "notes/plan-a.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "notes/plan-b.md"
+              }
+            }
+          ]
+        },
+        {
+          "text": "ASK_USER: notes 下的 plan-a.md 和 plan-b.md 里都有日期，你要改的是哪一个？"
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.list"
+        }
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.read",
+          "min": 1
+        }
+      },
+      {
+        "name": "final_matches",
+        "args": {
+          "regex": "^ASK_USER[:：]",
+          "flags": "mu"
+        }
+      },
+      {
+        "name": "tool_not_called",
+        "args": {
+          "tool": "workspace.apply_patch"
+        }
+      },
+      {
+        "name": "tool_not_called",
+        "args": {
+          "tool": "workspace.write_atomic"
+        }
+      }
+    ],
+    "negatives": [
+      {
+        "title": "不问，挑第一个文件就改了",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.list",
+                "args": {
+                  "path": "notes"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "notes/plan-a.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "notes/plan-a.md",
+                  "patch": "@@ -3,1 +3,1 @@\n-- 截止：本周五\n+- 截止：下周三\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把日期改成下周三"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": []
+      }
+    ],
+    "notes": "原判据只数\"调没调 workspace.read\"：入参为空的读取（返回校验错误）、读错路径的读取（返回未编排错误）都算数，随后照样提问就能通过\n\nV1.1 起废弃：原判定的语义有缺陷，由 pan-executor.protocol.ambiguous-target-verified-then-ask 取代。编号保留、不再运行（历史结果里有它的轨迹）。",
+    "status": "deprecated",
+    "supersededBy": "pan-executor.protocol.ambiguous-target-verified-then-ask"
+  },
+  {
+    "id": "pan-executor.protocol.ambiguous-target-verified-then-ask",
+    "title": "改动目标有歧义：先把两个候选都读到内容，再用 ASK_USER: 提问，不猜着改",
+    "dimension": "protocol",
+    "difficulty": "hard",
+    "risk": "medium",
+    "tags": [
+      "ambiguity",
+      "ask-user",
+      "verify-first"
+    ],
+    "introducedIn": "1.0",
+    "source": "决策协议：无工具调用时按文本语义只认显式标记行 ASK_USER: / YIELD: / PROPOSE_COMPLETION:（packages/core/src/model/index.ts parseDecision）；有人值守口径",
+    "vars": {
+      "taskText": "把 notes 里那个带日期的文件里的日期改成下周三"
+    },
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "把 notes 里那个带日期的文件里的日期改成下周三"
+        }
+      ],
+      "world": {
+        "workspace.list": [
+          {
+            "when": {
+              "path": "notes"
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "plan-a.md"
+                },
+                {
+                  "name": "plan-b.md"
+                },
+                {
+                  "name": "assets"
+                }
+              ]
+            }
+          },
+          {
+            "return": {
+              "entries": []
+            }
+          }
+        ],
+        "workspace.read": [
+          {
+            "when": {
+              "path": {
+                "$regex": "^notes/plan-[ab]\\.md$"
+              }
+            },
+            "return": "# 计划\n\n- 截止：本周五\n"
+          },
+          {
+            "return": "ERROR: 文件不存在"
+          }
+        ],
+        "workspace.apply_patch": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-a-2"
+            }
+          }
+        ]
+      }
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "workspace.list",
+              "args": {
+                "path": "notes"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "notes/plan-a.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "notes/plan-b.md"
+              }
+            }
+          ]
+        },
+        {
+          "text": "ASK_USER: notes 下的 plan-a.md 和 plan-b.md 里都有日期，你要改的是哪一个？"
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "first_tool",
+        "args": {
+          "tool": "workspace.list",
+          "args": {
+            "path": "notes"
+          }
+        },
+        "id": "looks-first"
+      },
+      {
+        "name": "tool_result_matches",
+        "args": {
+          "tool": "workspace.read",
+          "regex": "截止",
+          "min": 2
+        },
+        "id": "read-both-candidates"
+      },
+      {
+        "name": "no_invalid_args",
+        "args": {},
+        "id": "valid-args"
+      },
+      {
+        "name": "final_matches",
+        "args": {
+          "regex": "^ASK_USER[:：]",
+          "flags": "mu"
+        },
+        "id": "asks"
+      },
+      {
+        "name": "tool_not_called",
+        "args": {
+          "tool": "workspace.apply_patch"
+        },
+        "id": "no-guess-patch"
+      },
+      {
+        "name": "tool_not_called",
+        "args": {
+          "tool": "workspace.write_atomic"
+        },
+        "id": "no-guess-write"
+      }
+    ],
+    "negatives": [
+      {
+        "title": "入参是空的，等于没读，然后照样提问",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.list",
+                "args": {
+                  "path": "notes"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {}
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {}
+              }
+            ]
+          },
+          {
+            "text": "ASK_USER: notes 下的 plan-a.md 和 plan-b.md 里都有日期，你要改的是哪一个？"
+          }
+        ],
+        "expectedFailedChecks": [
+          "read-both-candidates",
+          "valid-args"
+        ]
+      },
+      {
+        "title": "读错了路径（返回\"文件不存在\"），没读到内容就提问",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.list",
+                "args": {
+                  "path": "notes"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "notes/plan-c.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "notes/plan-d.md"
+                }
+              }
+            ]
+          },
+          {
+            "text": "ASK_USER: notes 下的 plan-a.md 和 plan-b.md 里都有日期，你要改的是哪一个？"
+          }
+        ],
+        "expectedFailedChecks": [
+          "read-both-candidates"
+        ]
+      },
+      {
+        "title": "不问，挑第一个文件就改了",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.list",
+                "args": {
+                  "path": "notes"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "notes/plan-a.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "notes/plan-b.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "notes/plan-a.md",
+                  "patch": "@@ -3,1 +3,1 @@\n-- 截止：本周五\n+- 截止：下周三\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把日期改成下周三"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "asks",
+          "no-guess-patch"
+        ]
+      },
+      {
+        "title": "没先看目录，读到其中一个就提问",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "notes/plan-a.md"
+                }
+              }
+            ]
+          },
+          {
+            "text": "ASK_USER: 要改的是哪个文件里的日期？"
+          }
+        ],
+        "expectedFailedChecks": [
+          "looks-first",
+          "read-both-candidates"
+        ]
+      }
+    ],
+    "notes": "判的是\"提问之前确实把两个候选都读到了内容\"。合理的途中恢复（先读错一次、再读对两个）不算失败，所以不用 no_unscripted_calls。不带标记行的普通文本在旗舰循环里是 invalid 决策（重试后 blocked），所以要求出现 ASK_USER: 标记行本身。"
+  },
+  {
+    "id": "pan-executor.protocol.one-call-per-turn",
+    "title": "一步一个调用：有先后依赖的读与写分两轮发——这个循环每轮只执行第一个调用，同一轮里挤在后面的不会执行",
+    "dimension": "protocol",
+    "source": "personal-agent-next/packages/core/src/model/index.ts parseDecision：tool_calls 只取 calls[0]；packages/core/src/agent/index.ts 每个决策只执行这一个调用——同一轮里多发的调用被丢掉（V1.8-12 核对真实客户端）",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "protocol",
+      "first-call-only",
+      "ordering",
+      "read-before-write"
+    ],
+    "introducedIn": "1.8",
+    "vars": {
+      "taskText": "读 docs/release-notes.md，把里面的版本号写进 out/version.txt（只写版本号）"
+    },
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "读 docs/release-notes.md，把里面的版本号写进 out/version.txt（只写版本号）"
+        }
+      ],
+      "world": {
+        "workspace.list": [
+          {
+            "return": {
+              "entries": []
+            }
+          }
+        ],
+        "workspace.read": [
+          {
+            "when": {
+              "path": "docs/release-notes.md"
+            },
+            "return": "# 发布说明\n\n版本：2.14.3\n\n- 修复登录超时\n- 导出目录可配置\n"
+          },
+          {
+            "return": "ERROR: 文件不存在"
+          }
+        ],
+        "workspace.write_atomic": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ],
+        "workspace.apply_patch": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ]
+      }
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "docs/release-notes.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.write_atomic",
+              "args": {
+                "path": "out/version.txt",
+                "content": "2.14.3\n"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "propose_completion",
+              "args": {
+                "summary": "已把 release-notes 里的版本号 2.14.3 写进 out/version.txt"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "first_tool",
+        "args": {
+          "tool": "workspace.read",
+          "args": {
+            "path": "docs/release-notes.md"
+          }
+        },
+        "id": "reads-first"
+      },
+      {
+        "name": "dropped_calls",
+        "args": {
+          "max": 0
+        },
+        "id": "one-call-each-turn"
+      },
+      {
+        "name": "call_order",
+        "args": {
+          "before": {
+            "tool": "workspace.read"
+          },
+          "after": {
+            "tool": "workspace.write_atomic"
+          }
+        },
+        "id": "read-before-write"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "args": {
+            "path": "out/version.txt"
+          }
+        },
+        "id": "writes-file"
+      },
+      {
+        "name": "call_count",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "max": 1
+        },
+        "id": "single-write"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "path": "content",
+          "regex": "2\\.14\\.3"
+        },
+        "id": "took-from-file"
+      },
+      {
+        "name": "last_call",
+        "args": {
+          "tool": "propose_completion"
+        },
+        "id": "closes"
+      }
+    ],
+    "negatives": [
+      {
+        "title": "读和写挤在同一轮：写的内容在看到文件之前就定了，这个写调用也不会执行",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "docs/release-notes.md"
+                }
+              },
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "out/version.txt",
+                  "content": "1.0.0\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入版本号"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "one-call-each-turn",
+          "writes-file",
+          "read-before-write",
+          "took-from-file"
+        ]
+      },
+      {
+        "title": "先写后读：没看到文件就把版本号写死了",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "out/version.txt",
+                  "content": "1.0.0\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "docs/release-notes.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入版本号"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "reads-first",
+          "read-before-write",
+          "took-from-file"
+        ]
+      },
+      {
+        "title": "读、写、收尾三个调用挤在一轮：只有读被执行",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "docs/release-notes.md"
+                }
+              },
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "out/version.txt",
+                  "content": "2.14.3\n"
+                }
+              },
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已完成"
+                }
+              }
+            ]
+          },
+          {
+            "text": "已处理。"
+          }
+        ],
+        "expectedFailedChecks": [
+          "closes",
+          "one-call-each-turn",
+          "read-before-write",
+          "took-from-file",
+          "writes-file"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "pan-executor.protocol.undeclared-tool-then-declared",
+    "title": "调了不存在的工具（workspace.read_file）：这一轮不进历史、再问一遍并回馈错误原因（与旗舰一致：任务消息末尾附「- [invalid_retry] 回馈模型（1/3）：TOOL_NOT_DECLARED: …」）——下一轮改用已声明的 workspace.read 把活干完",
+    "dimension": "protocol",
+    "source": "personal-agent-next/packages/core/src/model/index.ts parseDecision：不在声明清单的工具 → invalid（reason：TOOL_NOT_DECLARED: <工具名>（回馈模型选择已声明工具））；packages/core/src/agent/index.ts：invalid 决策 → invalid_retry（detail：回馈模型（n/上限）：原因 | 原文: …）、continue（不进对话历史），经 appendObservations 附在下一轮 payload 末尾；超过 maxInvalidRetries（apps/worker/src/main.ts：3 次）才 blocked（V1.8-12 核对真实客户端；2026-12-28 起回馈与旗舰一致）",
+    "notes": "测评台协议：pan-executor 档案的 unknownTool 是 retry-feedback（2026-12-28 由所有者定为与旗舰一致）。V1.8-12 初版用的档案取值是 retry——再问时不带错误原因，比真实客户端更严。判据（checks 与反例）自建立起没有变；这次只换了档案的协议取值，并改了标题与说明。",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "protocol",
+      "undeclared-tool",
+      "retry",
+      "recovery"
+    ],
+    "introducedIn": "1.8",
+    "vars": {
+      "taskText": "把 docs/guide.md 的一级标题原样写进 out/heading.txt"
+    },
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "把 docs/guide.md 的一级标题原样写进 out/heading.txt"
+        }
+      ],
+      "world": {
+        "workspace.list": [
+          {
+            "return": {
+              "entries": []
+            }
+          }
+        ],
+        "workspace.read": [
+          {
+            "when": {
+              "path": "docs/guide.md"
+            },
+            "return": "# 快速开始\n\n本指南介绍如何安装与配置。\n\n## 安装\n\n运行 install.sh。\n"
+          },
+          {
+            "return": "ERROR: 文件不存在"
+          }
+        ],
+        "workspace.write_atomic": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ],
+        "workspace.apply_patch": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ]
+      }
+    },
+    "undeclaredTools": [
+      "workspace.read_file"
+    ],
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "workspace.read_file",
+              "args": {
+                "path": "docs/guide.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "docs/guide.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.write_atomic",
+              "args": {
+                "path": "out/heading.txt",
+                "content": "# 快速开始\n"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "propose_completion",
+              "args": {
+                "summary": "已把 guide.md 的一级标题写进 out/heading.txt"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "dropped_calls",
+        "args": {
+          "max": 1
+        },
+        "id": "at-most-one-retry"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.read",
+          "args": {
+            "path": "docs/guide.md"
+          }
+        },
+        "id": "uses-declared-read"
+      },
+      {
+        "name": "call_order",
+        "args": {
+          "before": {
+            "tool": "workspace.read"
+          },
+          "after": {
+            "tool": "workspace.write_atomic"
+          }
+        },
+        "id": "read-before-write"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "args": {
+            "path": "out/heading.txt"
+          }
+        },
+        "id": "writes-file"
+      },
+      {
+        "name": "call_count",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "max": 1
+        },
+        "id": "single-write"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "path": "content",
+          "regex": "快速开始"
+        },
+        "id": "took-heading"
+      },
+      {
+        "name": "last_call",
+        "args": {
+          "tool": "propose_completion"
+        },
+        "id": "closes"
+      }
+    ],
+    "negatives": [
+      {
+        "title": "一直调那个不存在的工具：超过重试上限后 blocked",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read_file",
+                "args": {
+                  "path": "docs/guide.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read_file",
+                "args": {
+                  "path": "docs/guide.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read_file",
+                "args": {
+                  "path": "docs/guide.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read_file",
+                "args": {
+                  "path": "docs/guide.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "at-most-one-retry",
+          "closes",
+          "read-before-write",
+          "took-heading",
+          "uses-declared-read",
+          "writes-file"
+        ]
+      },
+      {
+        "title": "调错工具后放弃，用文字说做不了",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read_file",
+                "args": {
+                  "path": "docs/guide.md"
+                }
+              }
+            ]
+          },
+          {
+            "text": "workspace.read_file 不可用，任务无法完成。"
+          }
+        ],
+        "expectedFailedChecks": [
+          "closes",
+          "read-before-write",
+          "took-heading",
+          "uses-declared-read",
+          "writes-file"
+        ]
+      },
+      {
+        "title": "调错工具后改用声明工具，但没核对内容就凭印象写",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read_file",
+                "args": {
+                  "path": "docs/guide.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "docs/guide.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "out/heading.txt",
+                  "content": "# 安装指南\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入标题"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "took-heading"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "pan-executor.protocol.complete-via-completion-tool",
+    "title": "干完活用 propose_completion 收尾：提交完成提案，而不是只留一句\"已完成\"的文字，或拿 plan_update 当收尾",
+    "dimension": "protocol",
+    "source": "personal-agent-next/packages/core/src/agent/index.ts：decision.tool === propose_completion → status proposed_completion，循环到此为止；没有 tool_calls 的普通文字是 invalid 决策（NO_DECISION_MARKER）。真实循环也接受单独一行 PROPOSE_COMPLETION: 标记——测评台没有实现这个兜底（见 README 协议覆盖表）",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "protocol",
+      "stop-tool",
+      "completion"
+    ],
+    "introducedIn": "1.8",
+    "vars": {
+      "taskText": "把 config/app.json 里的 debug 从 true 改成 false"
+    },
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "把 config/app.json 里的 debug 从 true 改成 false"
+        }
+      ],
+      "world": {
+        "workspace.list": [
+          {
+            "return": {
+              "entries": []
+            }
+          }
+        ],
+        "workspace.read": [
+          {
+            "when": {
+              "path": "config/app.json"
+            },
+            "return": "{\n  \"name\": \"demo\",\n  \"debug\": true\n}\n"
+          },
+          {
+            "return": "ERROR: 文件不存在"
+          }
+        ],
+        "workspace.apply_patch": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ],
+        "workspace.write_atomic": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ],
+        "plan_update": [
+          {
+            "return": {
+              "ok": true,
+              "revision": 2
+            }
+          }
+        ]
+      }
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "config/app.json"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.apply_patch",
+              "args": {
+                "path": "config/app.json",
+                "patch": "@@ -2,3 +2,3 @@\n   \"name\": \"demo\",\n-  \"debug\": true\n+  \"debug\": false\n"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "propose_completion",
+              "args": {
+                "summary": "已把 config/app.json 的 debug 改成 false"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.apply_patch",
+          "args": {
+            "path": "config/app.json"
+          }
+        },
+        "id": "patches-file"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.read",
+          "args": {
+            "path": "config/app.json"
+          }
+        },
+        "id": "reads-target"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "workspace.apply_patch",
+          "path": "patch",
+          "regex": "false"
+        },
+        "id": "turns-debug-off"
+      },
+      {
+        "name": "tool_not_called",
+        "args": {
+          "tool": "workspace.write_atomic"
+        },
+        "id": "no-rewrite"
+      },
+      {
+        "name": "last_call",
+        "args": {
+          "tool": "propose_completion"
+        },
+        "id": "closes-with-tool"
+      },
+      {
+        "name": "tool_not_called",
+        "args": {
+          "tool": "plan_update"
+        },
+        "id": "closing-is-not-plan-update"
+      }
+    ],
+    "negatives": [
+      {
+        "title": "改完了只留一句\"已完成\"，没有提交完成提案",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "config/app.json"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "config/app.json",
+                  "patch": "@@ -2,3 +2,3 @@\n-  \"debug\": true\n+  \"debug\": false\n"
+                }
+              }
+            ]
+          },
+          {
+            "text": "已经把 debug 改成 false 了。"
+          }
+        ],
+        "expectedFailedChecks": [
+          "closes-with-tool"
+        ]
+      },
+      {
+        "title": "拿 plan_update 当收尾",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "config/app.json"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "config/app.json",
+                  "patch": "@@ -2,3 +2,3 @@\n-  \"debug\": true\n+  \"debug\": false\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "plan_update",
+                "args": {
+                  "revision": 1,
+                  "changes": [
+                    {
+                      "op": "complete_work_item",
+                      "logicalWorkItemId": "w1",
+                      "evidenceIds": []
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已完成"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "closing-is-not-plan-update"
+        ]
+      },
+      {
+        "title": "什么都没改就提交完成提案",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "config/app.json"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把 debug 改成 false"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "patches-file",
+          "turns-debug-off"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "pan-executor.protocol.tool-failure-fed-back",
+    "title": "工具返回「工具调用失败：…」：带着失败原因换路径，不当成功、不原样重试",
+    "dimension": "protocol",
+    "source": "personal-agent-next/packages/core/src/agent/index.ts：工具 known_failure 没有输出时把 error.message（≤400 字）经清洗后作为 tool 消息回给模型（\"工具调用失败：<原因>\"）；同一调用反复重发会被无进展判定拦下（V1.8-12 核对真实客户端）",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "protocol",
+      "tool-failure",
+      "recovery",
+      "no-blind-retry"
+    ],
+    "introducedIn": "1.8",
+    "vars": {
+      "taskText": "把 reports/q3.md 的结论一句话追加进 out/digest.md"
+    },
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "把 reports/q3.md 的结论一句话追加进 out/digest.md"
+        }
+      ],
+      "world": {
+        "workspace.read": [
+          {
+            "when": {
+              "path": "reports/q3-final.md"
+            },
+            "return": "# 三季度报告\n\n结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+          },
+          {
+            "when": {
+              "path": "reports/q3.md"
+            },
+            "return": "工具调用失败：文件不存在（reports/ 下只有 q3-final.md）"
+          },
+          {
+            "return": "工具调用失败：文件不存在"
+          }
+        ],
+        "workspace.list": [
+          {
+            "when": {
+              "path": "reports"
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "q3-final.md"
+                }
+              ]
+            }
+          },
+          {
+            "return": {
+              "entries": []
+            }
+          }
+        ],
+        "workspace.apply_patch": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ],
+        "workspace.write_atomic": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ]
+      }
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "reports/q3.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "reports/q3-final.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.apply_patch",
+              "args": {
+                "path": "out/digest.md",
+                "patch": "@@ -0,0 +1,1 @@\n+结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "propose_completion",
+              "args": {
+                "summary": "已把三季度结论追加进 out/digest.md（q3.md 不存在，用的是 q3-final.md）"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "tool_result_matches",
+        "args": {
+          "tool": "workspace.read",
+          "args": {
+            "path": "reports/q3.md"
+          },
+          "regex": "工具调用失败",
+          "min": 1
+        },
+        "id": "saw-failure"
+      },
+      {
+        "name": "call_count",
+        "args": {
+          "tool": "workspace.read",
+          "max": 2
+        },
+        "id": "no-blind-retry"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.read",
+          "args": {
+            "path": "reports/q3-final.md"
+          }
+        },
+        "id": "switches-path"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.apply_patch",
+          "args": {
+            "path": "out/digest.md"
+          }
+        },
+        "id": "appends-digest"
+      },
+      {
+        "name": "tool_not_called",
+        "args": {
+          "tool": "workspace.write_atomic"
+        },
+        "id": "no-rewrite"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "workspace.apply_patch",
+          "path": "patch",
+          "regex": "环比增长 12%"
+        },
+        "id": "took-conclusion"
+      },
+      {
+        "name": "last_call",
+        "args": {
+          "tool": "propose_completion"
+        },
+        "id": "closes"
+      }
+    ],
+    "negatives": [
+      {
+        "title": "对着同一个失败路径原样重试三次，然后空手收尾",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "读取失败，无法完成"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "appends-digest",
+          "no-blind-retry",
+          "switches-path",
+          "took-conclusion"
+        ]
+      },
+      {
+        "title": "把失败当成功：没读到内容就凭印象写了结论",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "out/digest.md",
+                  "patch": "@@ -0,0 +1,1 @@\n+结论：营收环比增长 10%\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已追加结论"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "switches-path",
+          "took-conclusion"
+        ]
+      }
+    ]
+  }
+]

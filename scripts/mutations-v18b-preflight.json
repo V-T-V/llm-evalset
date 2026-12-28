@@ -1,0 +1,11 @@
+[
+  {"id":"b10-runid-loose-pf","mode":"preflight","file":"src/run.ts","from":"export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,119}$/;","to":"export const RUN_ID = /^[\\s\\S]+$/;","expect":"越出 results 目录"},
+  {"id":"b12-assumptions-hidden-pf","mode":"preflight","file":"src/run.ts","from":"  return rows.length === 0 ? '' : ","to":"  return ''; ","expect":"循环协议是测评台假设"},
+  {"id":"b15-provider-precheck-off-pf","mode":"preflight","file":"src/providers.ts","from":"        if (guardedTransport) {","to":"        if (false) {","expect":"网络护栏：模型指向非回环主机"},
+  {"id":"b15-allow-all-hosts-pf","mode":"preflight","file":"src/netguard.ts","from":"    return (u.protocol === 'http:' || u.protocol === 'https:') && isLoopback(url);","to":"    return true;","expect":"网络护栏"},
+  {"id":"b09-resume-ignores-start-pricing-pf","mode":"preflight","file":"llm-evalset.ts","from":"      runPricing = readStart(dir)?.pricing ?? null;","to":"      runPricing = null;","expect":"价格版本："},
+  {"id":"b09-exec-ignores-given-rates-pf","mode":"preflight","file":"src/run.ts","from":"    const rates = givenRates ?? ratesForPlan(root ?? '', plan.models);","to":"    const rates = ratesForPlan(root ?? '', plan.models);","expect":"价格版本："},
+  {"id":"b09-unknown-attempts-note-off-pf","mode":"preflight","file":"src/report.ts","from":"${unknownNote !== '' ? `；${unknownNote}` : ''}`);","to":"`);","expect":"拿不到用量的尝试（503）如实记未知"},
+  {"id":"fb-not-fed-pf","mode":"preflight","file":"src/loop.ts","from":"      if (protocol.unknownTool === 'retry-feedback') {","to":"      if (protocol.unknownTool === 'retry-feedback' && steps.length < 0) {","expect":"未声明的工具（retry-feedback 协议，与旗舰一致）"},
+  {"id":"fb-server-match-strict-pf","mode":"preflight","file":"src/preflight.ts","from":"(x.content === m.content || String(x.content ?? '').startsWith(","to":"(x.content === m.content || false && String(x.content ?? '').startsWith(","expect":"未声明的工具（retry-feedback 协议，与旗舰一致）"}
+]

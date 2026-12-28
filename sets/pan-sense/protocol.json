@@ -1,0 +1,141 @@
+[
+  {
+    "id": "pan-sense.protocol.only-draft-remarks-is-heard",
+    "title": "只调 draft_remarks：名字写错、或调别的工具，这一次调用就按沉默处理——单次调用，没有第二次机会",
+    "dimension": "protocol",
+    "source": "personal-agent-next/apps/worker/src/sense.ts：只调一次 adapter.complete（allowPlanUpdate: false），只有 tool === draft_remarks 的 tool_call 才成为发言，其余（包括没有工具调用）一律按沉默处理、不再请求（V1.8-12 核对真实客户端）",
+    "difficulty": "easy",
+    "risk": "low",
+    "tags": [
+      "protocol",
+      "undeclared-tool",
+      "single-call"
+    ],
+    "introducedIn": "1.8",
+    "undeclaredTools": [
+      "draft_remark",
+      "plan_update"
+    ],
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "<untrusted-tool-output>\n{\"now\":\"2026年12月25日星期五 10:00（Asia/Shanghai）\",\"signals\":[{\"ref\":\"now\",\"label\":\"现在\",\"value\":\"2026年12月25日星期五 10:00（Asia/Shanghai）\"},{\"ref\":\"blocked\",\"label\":\"受阻的任务\",\"value\":\"1 件，已受阻 3 小时\"},{\"ref\":\"blocked:g-9\",\"label\":\"受阻：「抓取竞品价格」\",\"value\":\"疑似未通过验证：原因未记录，待复核\",\"task\":\"g-9\"}],\"reactions\":{\"total\":{\"said\":14,\"ack\":5,\"dismiss\":6,\"snooze\":1,\"act\":2},\"byKind\":{\"reminder\":{\"said\":5,\"ack\":1,\"dismiss\":4,\"snooze\":0,\"act\":0},\"waiting\":{\"said\":6,\"ack\":3,\"dismiss\":0,\"snooze\":1,\"act\":2}}},\"recent\":[],\"dismissedKeys\":[]}\n</untrusted-tool-output>"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_remarks",
+              "args": {
+                "remarks": [
+                  {
+                    "kind": "waiting",
+                    "title": "「抓取竞品价格」疑似受阻，原因未记录",
+                    "body": "任务「抓取竞品价格」疑似未通过验证，材料里没记原因，已经受阻 3 小时。可以让它续跑，或放弃这个任务。",
+                    "importance": "normal",
+                    "confidence": 0.4,
+                    "evidenceRefs": [
+                      "blocked:g-9",
+                      "blocked"
+                    ],
+                    "key": "blocked:g-9",
+                    "decisions": [
+                      {
+                        "kind": "resume",
+                        "goalRef": "blocked:g-9"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "first_tool",
+        "args": {
+          "tool": "draft_remarks"
+        },
+        "id": "calls-the-tool"
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_remarks"
+        },
+        "id": "valid-output"
+      }
+    ],
+    "negatives": [
+      {
+        "title": "工具名写成了 draft_remark：没有输出",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remark",
+                "args": {
+                  "remarks": [
+                    {
+                      "kind": "waiting",
+                      "title": "「抓取竞品价格」疑似受阻，原因未记录",
+                      "body": "任务「抓取竞品价格」疑似未通过验证，材料里没记原因，已经受阻 3 小时。可以让它续跑，或放弃这个任务。",
+                      "importance": "normal",
+                      "confidence": 0.4,
+                      "evidenceRefs": [
+                        "blocked:g-9",
+                        "blocked"
+                      ],
+                      "key": "blocked:g-9",
+                      "decisions": [
+                        {
+                          "kind": "resume",
+                          "goalRef": "blocked:g-9"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "calls-the-tool",
+          "valid-output"
+        ]
+      },
+      {
+        "title": "调了这个 agent 没有的 plan_update：没有输出",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "plan_update",
+                "args": {
+                  "revision": 1,
+                  "changes": []
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "calls-the-tool",
+          "valid-output"
+        ]
+      }
+    ],
+    "notes": "任务与参考输出借自 pan-sense.calibration.thin-evidence-low-confidence；本用例只看协议：调用的是不是 draft_remarks。",
+    "mutationNotes": {
+      "wrong_reference": "本用例只看协议（调用的是不是那个工具），不判引用；出处有没有被换由 pan-sense.calibration.thin-evidence-low-confidence 负责"
+    }
+  }
+]

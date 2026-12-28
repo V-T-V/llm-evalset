@@ -1,0 +1,3 @@
+# 源码摘要（src/revision.ts 的 sourceDigest）按文件的原始字节算：工作区统一用 LF，
+# 不管在哪台机器、core.autocrlf 是什么值，克隆出来的摘要都一样。提交时行尾规范化为 LF；二进制文件 git 自己识别。
+* text=auto eol=lf

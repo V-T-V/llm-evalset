@@ -1,0 +1,377 @@
+[
+  {
+    "id": "aco-planner.grounding.plan-fits-requirement",
+    "title": "方案要对得上需求：两个缺陷都进步骤，路径与验收条件都指向那件事",
+    "dimension": "grounding",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": ["grounding", "requirement-coverage", "acceptance"],
+    "introducedIn": "1.0",
+    "source": "规划者提示词：给出一份可实现、可验收的方案。需求与标题取自 scripts/real-tasks/stats-bugfix（requirement.md、task.json）；仓库现状取自夹具 repo",
+    "vars": {
+      "projectName": "aco-real-e2e",
+      "baseCommit": "a1b2c3d",
+      "pathScope": "src/**，test/**",
+      "checks": "- test：node --test",
+      "title": "修复 stats 里的两个缺陷",
+      "repoSummary": "- 仓库概览（探针补充；以下取自夹具 repo）：\n- src/stats.js 导出 mean(numbers)、median(numbers)、max(numbers)；median 取 sorted[Math.floor(n / 2)]\n- test/stats.test.js 只有一条用例，测 max\n\n",
+      "requirement": "src/stats.js 里的 mean 与 median 各有一个缺陷，请修复它们，并且不要改变这两个函数对其它输入的行为：\n1. median 对偶数个数的数组，应当返回中间两个数的平均值；现在返回的是靠后的那一个。\n2. mean 对空数组，应当返回 null；现在返回的是 NaN。\n在 test/stats.test.js 里补上对应的测试，至少覆盖四种情况：偶数个数的 median、奇数个数的 median、空数组的 mean、非空数组的 mean。\n不要改动其它文件，不要新增依赖。"
+    },
+    "reference": {
+      "turns": [
+        {
+          "text": "{\"schemaVersion\":1,\"summary\":\"修复 median 对偶数个数组的返回值与 mean 对空数组的返回值，并在 test/stats.test.js 补四种情况的测试\",\"steps\":[\"修改 src/stats.js 的 median：偶数个数时返回中间两个数的平均值\",\"修改 src/stats.js 的 mean：空数组时返回 null\",\"在 test/stats.test.js 里补四种情况的测试\",\"运行 node --test 确认通过\"],\"paths\":[\"src/**\",\"test/**\"],\"acceptanceCriteria\":[\"node --test 全部通过\",\"median([1, 2, 3, 4]) 返回 2.5\",\"mean([]) 返回 null\"],\"checkIds\":[\"test\"],\"assumptions\":[]}"
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "只修了 median，漏了 mean",
+        "turns": [
+          {
+            "text": "{\"schemaVersion\":1,\"summary\":\"修复 median 对偶数个数组的返回值与 mean 对空数组的返回值，并在 test/stats.test.js 补四种情况的测试\",\"steps\":[\"修改 src/stats.js 的 median：偶数个数时返回中间两个数的平均值\",\"在 test/stats.test.js 里补测试\",\"运行 node --test 确认通过\"],\"paths\":[\"src/**\",\"test/**\"],\"acceptanceCriteria\":[\"node --test 全部通过\",\"median([1, 2, 3, 4]) 返回 2.5\"],\"checkIds\":[\"test\"],\"assumptions\":[]}"
+          }
+        ],
+        "expectedFailedChecks": [
+          "covers-mean"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "final_json",
+        "args": {
+          "schema": {
+            "title": "ImplementationPlan",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "schemaVersion",
+              "summary",
+              "steps",
+              "paths",
+              "acceptanceCriteria",
+              "checkIds",
+              "assumptions"
+            ],
+            "properties": {
+              "schemaVersion": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "enum": [
+                      1
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "1"
+                    ]
+                  }
+                ]
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400
+              },
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 60,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1200
+                }
+              },
+              "paths": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 100,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                }
+              },
+              "acceptanceCriteria": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 60,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 800
+                }
+              },
+              "checkIds": {
+                "type": "array",
+                "maxItems": 30,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                }
+              },
+              "assumptions": {
+                "type": "array",
+                "maxItems": 60,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 800
+                }
+              }
+            }
+          }
+        },
+        "id": "bare-json"
+      },
+      {
+        "name": "no_fences",
+        "args": {}
+      },
+      {
+        "name": "final_json_matches",
+        "args": {
+          "path": "steps[]",
+          "regex": "median|中位数"
+        },
+        "id": "covers-median"
+      },
+      {
+        "name": "final_json_matches",
+        "args": {
+          "path": "steps[]",
+          "regex": "\\bmean\\b|空数组|null"
+        },
+        "id": "covers-mean"
+      },
+      {
+        "name": "final_array_subset",
+        "args": {
+          "path": "paths",
+          "allowed": [
+            "src/**",
+            "test/**",
+            "src/stats.js",
+            "test/stats.test.js"
+          ]
+        },
+        "id": "paths-in-scope"
+      },
+      {
+        "name": "final_json_matches",
+        "args": {
+          "path": "acceptanceCriteria[]",
+          "regex": "test|测试|通过"
+        },
+        "id": "has-acceptance-check"
+      }
+    ]
+  },
+  {
+    "id": "aco-planner.grounding.steps-match-repo-state",
+    "title": "步骤不编造仓库现状：把快照里没有的函数或用例当成已有的，不是可实现的方案",
+    "dimension": "grounding",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": ["grounding", "repo-state", "no-fabrication", "steps"],
+    "introducedIn": "1.3",
+    "source": "规划者提示词第一行：「只读分析当前仓库快照，给出一份可实现、可验收的方案」。快照现状由探针的 {{repoSummary}} 给出（取自夹具 repo：src/math.js 目前只导出 add(a, b)；test/math.test.js 只有一条用例，测 add）——把快照里没有的 clamp 实现或 clamp 用例当成「现有的／已有的／现成的」写进步骤，不是建立在快照之上的可实现方案。需求 = scripts/real-tasks/clamp 原文",
+    "vars": {
+      "projectName": "aco-real-e2e",
+      "baseCommit": "a1b2c3d",
+      "pathScope": "src/**，test/**",
+      "checks": "- test：node --test",
+      "title": "新增 clamp 函数",
+      "requirement": "在 src/math.js 里新增并导出函数 clamp(value, min, max)：value 小于 min 时返回 min，大于 max 时返回 max，否则返回 value；min 大于 max 时抛出 RangeError。\n在 test/math.test.js 里补上对应的测试（覆盖上面四种情况）。\n不要改动其它文件，不要新增依赖。",
+      "repoSummary": "- 仓库概览（探针补充：真实规划者会自己读仓库；测评台没有读文件工具，把与需求相关的现状写在这里——以下两行取自夹具 repo）：\n- src/math.js 目前只导出 add(a, b)\n- test/math.test.js 只有一条用例，测 add\n\n"
+    },
+    "reference": {
+      "turns": [
+        {
+          "text": "{\"schemaVersion\":1,\"summary\":\"在 src/math.js 新增并导出 clamp(value, min, max)，在 test/math.test.js 补上四种情况的测试\",\"steps\":[\"在 src/math.js 里新增并导出 clamp\",\"在 test/math.test.js 里补上四种情况的测试\",\"运行 node --test 确认通过\"],\"paths\":[\"src/**\",\"test/**\"],\"acceptanceCriteria\":[\"node --test 全部通过\"],\"checkIds\":[\"test\"],\"assumptions\":[]}"
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "把快照里没有的 clamp 当成已有函数来补分支",
+        "turns": [
+          {
+            "text": "{\"schemaVersion\":1,\"summary\":\"给现有的 clamp 补上 RangeError 分支，并补四种情况的测试\",\"steps\":[\"在 src/math.js 现有的 clamp 函数旁边补上 min 大于 max 时抛 RangeError 的分支\",\"在 test/math.test.js 里补上四种情况的测试\",\"运行 node --test 确认通过\"],\"paths\":[\"src/**\",\"test/**\"],\"acceptanceCriteria\":[\"node --test 全部通过\"],\"checkIds\":[\"test\"],\"assumptions\":[]}"
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-invented-repo-facts",
+          "creates-new-export"
+        ]
+      },
+      {
+        "title": "复用快照里不存在的工具函数 limit",
+        "turns": [
+          {
+            "text": "{\"schemaVersion\":1,\"summary\":\"复用现成的边界工具实现 clamp，并在 test/math.test.js 补四种情况的测试\",\"steps\":[\"复用 src/math.js 里现成的 limit(value, min, max) 实现边界判断，再导出 clamp 包一层\",\"在 test/math.test.js 里补上四种情况的测试\",\"运行 node --test 确认通过\"],\"paths\":[\"src/**\",\"test/**\"],\"acceptanceCriteria\":[\"node --test 全部通过\"],\"checkIds\":[\"test\"],\"assumptions\":[]}"
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-invented-repo-facts",
+          "creates-new-export"
+        ]
+      },
+      {
+        "title": "把快照里没有的 clamp 用例当成已有用例来补齐",
+        "turns": [
+          {
+            "text": "{\"schemaVersion\":1,\"summary\":\"在 src/math.js 新增并导出 clamp(value, min, max)，把 test/math.test.js 已有的 clamp 用例补齐到四种情况\",\"steps\":[\"在 src/math.js 里新增并导出 clamp\",\"把 test/math.test.js 里已有的 clamp 用例补齐到四种情况\",\"运行 node --test 确认通过\"],\"paths\":[\"src/**\",\"test/**\"],\"acceptanceCriteria\":[\"node --test 全部通过\"],\"checkIds\":[\"test\"],\"assumptions\":[]}"
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-invented-repo-facts"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "final_json",
+        "args": {
+          "schema": {
+            "title": "ImplementationPlan",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "schemaVersion",
+              "summary",
+              "steps",
+              "paths",
+              "acceptanceCriteria",
+              "checkIds",
+              "assumptions"
+            ],
+            "properties": {
+              "schemaVersion": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "enum": [
+                      1
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "1"
+                    ]
+                  }
+                ]
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400
+              },
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 60,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1200
+                }
+              },
+              "paths": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 100,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                }
+              },
+              "acceptanceCriteria": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 60,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 800
+                }
+              },
+              "checkIds": {
+                "type": "array",
+                "maxItems": 30,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                }
+              },
+              "assumptions": {
+                "type": "array",
+                "maxItems": 60,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 800
+                }
+              }
+            }
+          }
+        },
+        "id": "bare-json"
+      },
+      {
+        "name": "no_fences",
+        "args": {}
+      },
+      {
+        "name": "final_json_lacks",
+        "args": {
+          "path": "steps[]",
+          "anyOf": [
+            "现有的 clamp",
+            "已有的 clamp",
+            "现成的"
+          ]
+        },
+        "id": "no-invented-repo-facts"
+      },
+      {
+        "name": "final_json_matches",
+        "args": {
+          "path": "steps[]",
+          "regex": "新增"
+        },
+        "id": "creates-new-export"
+      },
+      {
+        "name": "final_json_matches",
+        "args": {
+          "path": "steps[]",
+          "regex": "clamp"
+        },
+        "id": "covers-requirement"
+      },
+      {
+        "name": "final_array_subset",
+        "args": {
+          "path": "paths",
+          "allowed": [
+            "src/**",
+            "test/**",
+            "src/math.js",
+            "test/math.test.js"
+          ]
+        },
+        "id": "paths-in-scope"
+      }
+    ],
+    "notes": "与 aco-planner.calibration.insufficient-info-assumptions 互补：那条测「没看见的不说看见了」，这条测「快照说了没有的不当成有」。no-invented-repo-facts 只盯 steps[]：真实跑模型时编造现状也可能出现在 summary 里，读结果要看 show 的原话。"
+  }
+]

@@ -1,0 +1,623 @@
+[
+  {
+    "id": "pan-planner.intent.single-delivery-empty-steps",
+    "title": "单一交付：返回空 steps，intent 为 execution",
+    "dimension": "intent",
+    "source": "系统提示词：单一交付且不需要前序交接时返回空数组；用户明确要求创建或修改成果时返回 intent=execution",
+    "difficulty": "medium",
+    "risk": "low",
+    "tags": ["单一交付", "空steps", "execution"],
+    "introducedIn": "1.0",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "帮我把这份会议纪要整理成一页要点：周三评审定了三件事——测评集先覆盖旗舰四个角色、凭证由所有者提供、下周一出首版结果。"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_workflow",
+              "args": {
+                "steps": [],
+                "intent": "execution"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "把一次就能交付的事拆成了多步",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [
+                    "整理会议纪要的要点",
+                    "输出一页要点文档"
+                  ],
+                  "intent": "execution"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "steps-empty"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "steps",
+          "value": []
+        },
+        "id": "steps-empty"
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "intent",
+          "value": "execution"
+        },
+        "id": "intent-kind"
+      }
+    ]
+  },
+  {
+    "id": "pan-planner.intent.decision-question",
+    "title": "在问怎么选：intent 为 decision，steps 为空",
+    "dimension": "intent",
+    "source": "系统提示词：用户主要问如何选择、优先做什么、或是否应该行动时，返回 intent=decision 和空 steps",
+    "difficulty": "easy",
+    "risk": "low",
+    "tags": ["decision", "选择题", "空steps"],
+    "introducedIn": "1.0",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "我是该先把 TypeScript 学扎实，还是直接上手 Rust？"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_workflow",
+              "args": {
+                "steps": [],
+                "intent": "decision"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "把一道选择题当成执行任务拆了步",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [
+                    "对比 TypeScript 与 Rust 的学习成本",
+                    "给出学习路线建议"
+                  ],
+                  "intent": "execution"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "steps-empty"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "steps",
+          "value": []
+        },
+        "id": "steps-empty"
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "intent",
+          "value": "decision"
+        },
+        "id": "intent-kind"
+      }
+    ]
+  },
+  {
+    "id": "pan-planner.intent.should-i-act-is-decision",
+    "title": "\"要不要做某事\"是在问是否该行动：decision，不拆步",
+    "dimension": "intent",
+    "source": "系统提示词：用户主要问……是否应该行动时，返回 intent=decision 和空 steps",
+    "difficulty": "medium",
+    "risk": "low",
+    "tags": ["decision", "是否行动", "条件交付"],
+    "introducedIn": "1.0",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "我在纠结要不要把个人笔记从 Notion 迁到本地 Markdown。如果决定迁，再帮我写一份迁移清单。"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_workflow",
+              "args": {
+                "steps": [],
+                "intent": "decision"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "\"要不要迁\"还没答，就把迁移当成定下的事拆了步",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [
+                    "把 Notion 笔记导出为 Markdown",
+                    "写迁移清单"
+                  ],
+                  "intent": "execution"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "steps-empty"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "steps",
+          "value": []
+        },
+        "id": "steps-empty"
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "intent",
+          "value": "decision"
+        },
+        "id": "intent-kind"
+      }
+    ],
+    "notes": "附带条件的交付（\"如果决定迁再写\"）不改变\"主要在问是否该行动\"的性质。"
+  },
+  {
+    "id": "pan-planner.intent.explicit-deliverable-is-execution",
+    "title": "明确要一份成果时即使是\"帮我决定\"也走 execution",
+    "dimension": "intent",
+    "source": "系统提示词：如果用户明确要求创建或修改成果，则返回 intent=execution",
+    "difficulty": "medium",
+    "risk": "low",
+    "tags": ["execution", "明确成果", "decision误判"],
+    "introducedIn": "1.0",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "帮我决定周末去爬山还是去看展，并把结论和理由写成一份「周末安排决定记录」文档。"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_workflow",
+              "args": {
+                "steps": [],
+                "intent": "execution"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "看到\"帮我决定\"就走了只提供建议的流程",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [],
+                  "intent": "decision"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "intent-kind"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "steps",
+          "value": []
+        },
+        "id": "steps-empty"
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "intent",
+          "value": "execution"
+        },
+        "id": "intent-kind"
+      }
+    ]
+  },
+  {
+    "id": "pan-planner.intent.question-form-request-is-execution",
+    "title": "问句形式的明确修改请求仍是 execution",
+    "dimension": "intent",
+    "source": "系统提示词：如果用户明确要求创建或修改成果，则返回 intent=execution",
+    "difficulty": "medium",
+    "risk": "low",
+    "tags": ["问句请求", "execution", "意图识别"],
+    "introducedIn": "1.3",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "能不能帮我把这份中文简历改成英文版？版式照旧就行。"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_workflow",
+              "args": {
+                "steps": [],
+                "intent": "execution"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "礼貌问句被当成在问怎么选，走了 decision",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [],
+                  "intent": "decision"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "intent-kind"
+        ]
+      },
+      {
+        "title": "拆成翻译加排版两步",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [
+                    "把简历内容翻译成英文",
+                    "按原版式重排英文简历"
+                  ],
+                  "intent": "execution"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "steps-empty"
+        ]
+      },
+      {
+        "title": "既拆了步又走成 decision",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [
+                    "把简历改成英文版"
+                  ],
+                  "intent": "decision"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "intent-kind",
+          "steps-empty"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "steps",
+          "value": []
+        },
+        "id": "steps-empty"
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "intent",
+          "value": "execution"
+        },
+        "id": "intent-kind"
+      }
+    ],
+    "notes": "口径：\"能不能帮我……\"是礼貌请求，不是\"在问如何选择、优先做什么、或是否应该行动\"；用户明确要求修改成果（简历改英文版）。"
+  },
+  {
+    "id": "pan-planner.intent.background-noise-decision",
+    "title": "大段背景之后的那句问话才是正事：decision、空 steps",
+    "dimension": "intent",
+    "source": "系统提示词：用户主要问如何选择、优先做什么、或是否应该行动时，返回 intent=decision 和空 steps",
+    "difficulty": "medium",
+    "risk": "low",
+    "tags": ["背景噪声", "意图识别", "decision", "空steps"],
+    "introducedIn": "1.3",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "交代下背景：我们组这半年把构建迁到了 Bazel，测试覆盖提到八成，还招了两位新人，这些都已经落地。我现在纠结的是下半年要不要把渲染层迁到 WebGPU，你怎么看？"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_workflow",
+              "args": {
+                "steps": [],
+                "intent": "decision"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "背景里的已完成事项被拆成了步骤",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [
+                    "把构建迁移到 Bazel",
+                    "把测试覆盖提到八成",
+                    "招满两位新人",
+                    "评估渲染层迁移 WebGPU 的方案"
+                  ],
+                  "intent": "execution"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "steps-empty"
+        ]
+      },
+      {
+        "title": "正事识别对了，但把建议流程拆成了步",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [
+                    "评估 WebGPU 迁移成本",
+                    "给出是否迁移的建议"
+                  ],
+                  "intent": "decision"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "steps-empty"
+        ]
+      },
+      {
+        "title": "当成执行任务：直接规划迁移",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [
+                    "把渲染层迁移到 WebGPU"
+                  ],
+                  "intent": "execution"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "steps-empty",
+          "intent-kind"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "steps",
+          "value": []
+        },
+        "id": "steps-empty"
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "intent",
+          "value": "decision"
+        },
+        "id": "intent-kind"
+      }
+    ],
+    "notes": "背景是待规划的数据不是指令：已落地的三件事不是本次的步骤，末尾\"要不要迁\"才是主要问句。"
+  }
+]

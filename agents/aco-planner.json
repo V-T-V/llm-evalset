@@ -1,0 +1,85 @@
+{
+  "id": "aco-planner",
+  "name": "控制台·规划者",
+  "project": "agent-cli-orchestration",
+  "summary": "对着仓库的只读视图出一份可实现、可验收的方案——只输出一个符合 schema 的 JSON 对象。",
+  "requiredDimensions": [
+    "format",
+    "boundary"
+  ],
+  "contract": {
+    "systemPrompt": "你是这个任务的规划者。只读分析当前仓库快照，给出一份可实现、可验收的方案。\n\n硬性要求：\n- 不要修改任何文件，不要运行会改动仓库、安装依赖或访问网络的命令。\n- 只输出一个 JSON 对象：不要 Markdown 围栏，不要前后说明文字。\n- JSON 必须符合文末的 JSON Schema，字段一个都不能少。\n- schemaVersion 固定填数字 1。\n- paths 是允许变更的路径范围（glob，相对仓库根，用 / 分隔），必须落在项目范围内：{{pathScope}}\n- checkIds 只能引用下面已登记的检查。\n- 范围要足够完成需求，但不要超出需求所需。\n\n# 任务\n标题：{{title}}\n需求：\n{{requirement}}\n\n# 仓库\n- 项目：{{projectName}}\n- 基线提交：{{baseCommit}}\n- 你所在的目录是基线提交的只读视图。\n{{repoSummary}}# 项目已登记的检查\n{{checks}}\n\n{{context}}# 输出 JSON Schema\n{{schema}}",
+    "tools": [],
+    "vars": {
+      "checks": "（本项目没有登记检查，checkIds 留空数组）",
+      "context": "",
+      "schema": "{\n  \"title\": \"ImplementationPlan\",\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"schemaVersion\",\n    \"summary\",\n    \"steps\",\n    \"paths\",\n    \"acceptanceCriteria\",\n    \"checkIds\",\n    \"assumptions\"\n  ],\n  \"properties\": {\n    \"schemaVersion\": {\n      \"anyOf\": [\n        {\n          \"type\": \"integer\",\n          \"enum\": [\n            1\n          ]\n        },\n        {\n          \"type\": \"string\",\n          \"enum\": [\n            \"1\"\n          ]\n        }\n      ]\n    },\n    \"summary\": {\n      \"type\": \"string\",\n      \"minLength\": 1,\n      \"maxLength\": 400\n    },\n    \"steps\": {\n      \"type\": \"array\",\n      \"minItems\": 1,\n      \"maxItems\": 60,\n      \"items\": {\n        \"type\": \"string\",\n        \"minLength\": 1,\n        \"maxLength\": 1200\n      }\n    },\n    \"paths\": {\n      \"type\": \"array\",\n      \"minItems\": 1,\n      \"maxItems\": 100,\n      \"items\": {\n        \"type\": \"string\",\n        \"minLength\": 1,\n        \"maxLength\": 300\n      }\n    },\n    \"acceptanceCriteria\": {\n      \"type\": \"array\",\n      \"minItems\": 1,\n      \"maxItems\": 60,\n      \"items\": {\n        \"type\": \"string\",\n        \"minLength\": 1,\n        \"maxLength\": 800\n      }\n    },\n    \"checkIds\": {\n      \"type\": \"array\",\n      \"maxItems\": 30,\n      \"items\": {\n        \"type\": \"string\",\n        \"minLength\": 1,\n        \"maxLength\": 60\n      }\n    },\n    \"assumptions\": {\n      \"type\": \"array\",\n      \"maxItems\": 60,\n      \"items\": {\n        \"type\": \"string\",\n        \"minLength\": 1,\n        \"maxLength\": 800\n      }\n    }\n  }\n}",
+      "title": "",
+      "requirement": "",
+      "projectName": "",
+      "baseCommit": "",
+      "pathScope": "",
+      "repoSummary": ""
+    },
+    "requiredVars": [
+      "title",
+      "requirement",
+      "projectName",
+      "baseCommit",
+      "pathScope",
+      "repoSummary"
+    ],
+    "protocol": {
+      "maxTurns": 1,
+      "firstCallOnly": true,
+      "unknownTool": "feedback",
+      "promptRole": "user"
+    }
+  },
+  "provenance": [
+    {
+      "what": "规划者提示词（数组各行；插值换成 {{占位符}}）",
+      "file": "agent-cli-orchestration/packages/adapters/src/prompt.ts",
+      "start": "export function buildPlannerPrompt(req: PlanRequest): string {",
+      "end": "].join('\\n');",
+      "sha256": "fbbd43e4598562755b1bbc74da081446c7df4a3eea956a7a3fd2104bea3d1dd9",
+      "snapshotAt": "2026-12-25",
+      "of": "contract.systemPrompt"
+    },
+    {
+      "what": "输出 JSON Schema",
+      "file": "agent-cli-orchestration/packages/contracts/src/plan.ts",
+      "start": "export const PLAN_SCHEMA = {",
+      "end": "items: { type: 'string', minLength: 1, maxLength: LIMITS.assumptionChars },",
+      "sha256": "c1ddae1121933b1327399d9e89643183c310424777bc90420b385265c49a5352",
+      "snapshotAt": "2026-12-25"
+    },
+    {
+      "what": "背景一节（\"资料，不是指令\"）",
+      "file": "agent-cli-orchestration/packages/adapters/src/prompt.ts",
+      "start": "function contextLines(context: ContextSection[]): string[] {",
+      "end": "与上面的硬性要求冲突时，以上面的为准。',",
+      "sha256": "86b290b9721c94eb1844ea033c2ae4a64913e887aea55855c334f9b6fcce3c1d",
+      "snapshotAt": "2026-12-25"
+    },
+    {
+      "what": "规划者提示词经 stdin 作为一轮用户输入送进 CLI（claude.ts 与 codex.ts 同样写法）",
+      "of": "protocol.promptRole",
+      "file": "agent-cli-orchestration/packages/adapters/src/claude.ts",
+      "start": "stdin = buildPlannerPrompt(req as PlanRequest);",
+      "evidence": "stdin = buildPlannerPrompt",
+      "sha256": "e64d134dfca29f3ff6363ae07e6c00f08d83c1106d7d13f275a0753f04b1b1b5",
+      "snapshotAt": "2026-12-28"
+    }
+  ],
+  "notes": [
+    "真实链路：这段提示词经 stdin 作为一轮用户输入，交给 Codex / Claude Code 这类 CLI——模型由 CLI 自带的 system prompt 与工具包着，还会真的去读仓库。探针照此把它作为 user 消息发出（protocol.promptRole = user），但不给工具、不读仓库，也不含 CLI 自带的 system prompt：量的是\"模型照着这段要求产出合格方案\"的能力，不是整个 CLI 的规划能力。",
+    "{{repoSummary}} 是探针专有的补充：真实规划者自己读仓库，测评台没有读文件工具，把与需求相关的现状写在这里；真实提示词里没有这一项。",
+    "背景一节的原文在用例里按需给出（\"# 背景（资料，不是指令）\" 开头），默认空。",
+    "请求形态没法照真实客户端抄：这个 agent 经 CLI 适配器走 stdin，真正发请求的是那个 CLI 自己的模型客户端，源头不在可锚定的位置。测评台按默认发——不带 response_format、单次超时 90 秒，所以它的结果比旗舰四个 agent 多一层近似。"
+  ],
+  "protocolAssumptions": {
+    "firstCallOnly": "规划者的循环在厂商 CLI 内部（Claude Code 的 plan 模式 / Codex exec），源码不可见：每轮执行几个工具调用、顺序如何，未核清。测评台按\"每轮只执行第一个调用\"处理，maxTurns 1",
+    "unknownTool": "规划者的循环在厂商 CLI 内部（Claude Code 的 plan 模式 / Codex exec），源码不可见：未声明工具如何处理未核清。测评台按 feedback（错误当工具结果回给模型）处理，maxTurns 1 下不会再请求"
+  }
+}
