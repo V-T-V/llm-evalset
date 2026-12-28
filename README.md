@@ -50,7 +50,7 @@ pnpm 脚本一律走 `llm-evalset.mjs` 启动壳；脚本名不能与 pnpm 内�
 
 退出码：`0` 通过 / `1` 有失败 / `2` 用法或数据问题（含未确认的真实调用、查不到的结果）/ `130` 运行被中断（Ctrl+C；已完成的轮次都已落盘）。
 
-当前状态（2026-12-28，程序版本 1.8）：自测 494 项、preflight 87 项、validate 653 项、锚点 77 个，全绿；oracle 回放 137/137；变异清单 139 条全部抓到（两份独立审查的 11 条 Important 已修；未声明工具的重问已与旗舰一致，`unknownTool: retry-feedback`——见 `docs/v1.8-report.md` §13）。Git 基线已建立：`main`，远端是 GitHub 私有仓库 `V-T-V/llm-evalset`。真实模型试测尚未进行（所有者已授权先跑 A + B 两批，等凭证环境变量就绪；分批方案与费用粗估见 `docs/v1.2-plan.md`）。
+当前状态（2026-12-28，程序版本 1.8）：自测 494 项、preflight 87 项、validate 653 项、锚点 77 个，全绿；oracle 回放 137/137；变异清单 139 条全部抓到（两份独立审查的 11 条 Important 已修；未声明工具的重问已与旗舰一致，`unknownTool: retry-feedback`——见 `docs/v1.8-report.md` §13）。Git 基线已建立：`main`，远端是 GitHub 公开仓库 [`V-T-V/llm-evalset`](https://github.com/V-T-V/llm-evalset)（2026-12-28 建为私有、同步，次日按所有者指示改为公开）。真实模型试测尚未进行（所有者已授权先跑 A + B 两批，等凭证环境变量就绪；分批方案与费用粗估见 `docs/v1.2-plan.md`）。
 
 ## 跑真实模型（花钱）
 
@@ -103,7 +103,7 @@ node llm-evalset.mjs run --resume <运行id> --confirm
 
 **版本与追溯**（程序版本 1.8）：每次运行的 `manifest.json` / `run.json` 带 `source`——Git 里的位置（`commit`、`branch`、工作区对进摘要的路径脏不脏 `dirty`）与**源码摘要** `digest`（与 Git 无关，没有仓库也算得出来：按路径排序逐文件哈希）。进摘要的是决定"测的是什么"的那部分：`src/`、`agents/`、`sets/`、`models/`、两个入口文件、`package.json`、`tsconfig.json`；**不进摘要**的是运行产物 `results/`、`node_modules/`、`.git/`、`*.tmp` 与说明文字（README / AGENTS / TASKS / docs/）——改这些不算程序变了。凭证文件按名字排除：`.env`、`.env.local`、`.env.production`……放在哪个目录都不进摘要，摘要函数连它们的内容都不读。没有 Git 仓库、或一次提交都没有：`commit` / `branch` / `dirty` 记 `null`（未知，不编造），"哪一份程序"只能按摘要对；`inspect` 把这几种情形都说清楚。本工具**只读** Git：不提交、不暂存、不改任何 Git 状态——`git status` 带 `--no-optional-locks`，连刷新 `.git/index` 的可选锁都不拿；跑 git 之前摘掉 `GIT_DIR` / `GIT_WORK_TREE` 这类会把 git 指到别的仓库的环境变量，只认本目录。摘要按文件的**原始字节**算，所以仓库带一份 `.gitattributes`（`* text=auto eol=lf`）把工作区统一成 LF——否则在一台 `core.autocrlf=true` 的机器上克隆出来是 CRLF，同一段程序的摘要会不一样。
 
-- **建立基线**（由所有者执行，或所有者明确指示后才代做，工具自己不代劳）：① `pnpm verify` 全绿；② 确认进摘要的路径都已纳入版本控制——`git status -- src agents sets models llm-evalset.ts llm-evalset.mjs package.json tsconfig.json` 没有未跟踪的文件，`results/` 不入库；③ 提交。此后每次运行的 `inspect` 应显示 commit、工作区干净。**本项目基线已于 2026-12-28 按所有者指示建立**：初始提交在 `main`，远端是 GitHub 私有仓库 `V-T-V/llm-evalset`（记录见 `docs/v1.8-report.md` §13）。
+- **建立基线**（由所有者执行，或所有者明确指示后才代做，工具自己不代劳）：① `pnpm verify` 全绿；② 确认进摘要的路径都已纳入版本控制——`git status -- src agents sets models llm-evalset.ts llm-evalset.mjs package.json tsconfig.json` 没有未跟踪的文件，`results/` 不入库；③ 提交。此后每次运行的 `inspect` 应显示 commit、工作区干净。**本项目基线已于 2026-12-28 按所有者指示建立**：初始提交在 `main`，远端是 GitHub 公开仓库 `V-T-V/llm-evalset`（建为私有并同步之后，2026-12-29 按所有者指示改为公开；记录见 `docs/v1.8-report.md` §13）。仓库是公开的：不放密钥、内部地址和不该公开的内容——`validate` 的密钥形态检查每次 `pnpm verify` 都会扫全项目的文本文件。
 - **核验一次历史结果**：`inspect --run <id>` 看"当前工作树的摘要"与运行时是否一致；不一致就回到记下的 commit（`git worktree add <临时目录> <commit>`），在那个副本里对同一份结果跑 `inspect`——两边的 `source.digest` 相同，才算"同一份程序跑出来的"。
 
 ## 目录
