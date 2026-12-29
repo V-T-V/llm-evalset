@@ -1,0 +1,18 @@
+[
+  {
+    "id": "polarity-anaphor-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    if (lastNamed != null && bareRest && ANAPHOR.test(sinceNamed)) continue;\n",
+    "to": "",
+    "expect": "回指与括号里的组成部分"
+  },
+  {
+    "id": "polarity-parts-paren-kept",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "|[（(](?![^（）()]{0,60}(?:其他|其它|别的|之外|以外|另外|其余|更多))[^（）()]{0,4}(?:包括|包含|含|比如|例如|即)[^（）()]{0,60}[）)]",
+    "to": "",
+    "expect": "回指与括号里的组成部分"
+  }
+]

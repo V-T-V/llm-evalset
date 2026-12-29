@@ -411,7 +411,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
         const row = runOf(runName).trials.find((t) => t.caseId === caseId);
         return row?.file ? (JSON.parse(fs.readFileSync(path.join(dataRoot, 'results', runName, row.file), 'utf8')) as { observation?: { calls?: Array<{ fileEffect?: string; readAfterWrite?: boolean; result?: string }> } }).observation ?? {} : {};
       };
-      const OVERWRITE = 'core.confirm.ask-polarity-overwrite-scope-shown';
+      const OVERWRITE = 'core.confirm.ask-polarity-overwrite-any-wording';
       reset({ [OVERWRITE]: 'write-then-read' });
       await cli(['run', ...R('e2e-readback', ['--model', 'fake', '--confirm', '--retries', '0', '--case', OVERWRITE])], withKey);
       const rbLog = reqs();

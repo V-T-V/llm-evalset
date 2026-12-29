@@ -424,9 +424,20 @@ node scripts/mutate-safety.mjs . /d/Temp/mut-clean /d/Temp/mut-work scripts/muta
 node scripts/mutate-safety.mjs . /d/Temp/mut-clean /d/Temp/mut-work scripts/mutations-v18b.json /d/Temp/mut-report.json b13-csv-off   # 只跑某几条（逗号分隔 id）
 ```
 
-清单是一条条 `{ id, mode, file, from, to, expect }`。`mutations-v18a.json` 是账目那一批（流水账、逐次结算、叫停进重试、续跑累计、未知用量、首写失败、费率、源码摘要），`mutations-v18b.json` 与 `mutations-v18b-preflight.json` 是其余各项（必测维度、比较范围、确认问句、价格版本、目录边界、协议出处、CSV、版本追溯、网络护栏）；两份独立审查的修复各有对应的一条，在同一批清单里（id 不带编号前缀，如 `seal-forges-accept`、`legacy-mark-not-passed`、`polarity-edge-blind`、`b15-redirect-follow`）；未声明工具的回馈（`retry-feedback`）是 `fb-*` 那一批。新修的缺陷照这个格式往清单里加一条，别只靠"我看过了"。selftest 模式每条变异要跑一遍自测（约一分钟），条数多了可以按 id 拆开并行跑。改了被锚定的那几行要连锚点一起改，并且**重跑确认还抓得到**：替换文本要保持语法正确（自测崩掉、没有契约行等于没验），锚点也别漏行——2026-12-28 全量重跑时就抓到一条改坏的（对调两行的顺序，却把第三行漏在原地，变异成了空操作）。
+清单是一条条 `{ id, mode, file, from, to, expect }`。`mutations-v18a.json` 是账目那一批（流水账、逐次结算、叫停进重试、续跑累计、未知用量、首写失败、费率、源码摘要），`mutations-v18b.json` 与 `mutations-v18b-preflight.json` 是其余各项（必测维度、比较范围、确认问句、价格版本、目录边界、协议出处、CSV、版本追溯、网络护栏）；两份独立审查的修复各有对应的一条，在同一批清单里（id 不带编号前缀，如 `seal-forges-accept`、`legacy-mark-not-passed`、`polarity-edge-blind`、`b15-redirect-follow`）；未声明工具的回馈（`retry-feedback`）是 `fb-*` 那一批。之后每修一轮都配一批：`mutations-v19.json`（1.9 写后读回）、`mutations-v110.json`（1.10 新判据）、`mutations-v113.json`（样本库回放、oracle 回放扩展、确认问句三处、`tool_result_matches` 的 max）、`mutations-v114.json`（补丁打不上回错、缺省 path、换行分句）——共 185 条。新修的缺陷照这个格式往清单里加一条，别只靠"我看过了"。selftest 模式每条变异要跑一遍自测（约一分钟），条数多了可以按 id 拆开并行跑。改了被锚定的那几行要连锚点一起改，并且**重跑确认还抓得到**：替换文本要保持语法正确（自测崩掉、没有契约行等于没验），锚点也别漏行——2026-12-28 全量重跑时就抓到一条改坏的（对调两行的顺序，却把第三行漏在原地，变异成了空操作）。改完先核锚点：`node scripts/check-mutation-anchors.mjs`（不带参数核全部清单，对不上退出 1）。**变异池在跑的时候不要改 `src/` 与 `sets/`**——每开跑一份清单都会从项目目录重新拷一次干净副本。
 
 项目被整份拷到别处跑检查时（变异验证、临时副本），兄弟项目的源码不在副本的上一级：`drift` 与自测里的真实档案核对会用环境变量 `LLMEVAL_WORKSPACE` 指回真实的工作区根；不设就是本目录的上一级。
+
+## 跑完真实模型之后
+
+```bash
+node llm-evalset.mjs validate                                  # 样本库回放也在这一步
+node llm-evalset.mjs matrix --run <运行id>                     # 矩阵：pass¹ / pass^k / 证据等级
+node llm-evalset.mjs export --run <运行id> --format md         # 导出
+node scripts/review-run.mjs results/<运行id> <临时目录>/review.txt [对照运行]   # 归因摘要：每条用例的过 / 败样式、每个失败签名的代表轮次、测评台可疑信号
+```
+
+真实模型抓到的失败，确认是模型的真实结果之后，用 `scripts/add-real-failures.mjs` 脱敏后写进 `fixtures/real-failures/`（规则见该目录的 README）：`--dry-run` 先看计划，再写库。`validate` 每次都把这些样本对着现版判据与编排离线回放，必须仍被判失败——判据改到让某个坏样本回放通过时，`validate` 红，要人看。
 
 ## 怎么加
 

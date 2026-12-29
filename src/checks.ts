@@ -338,8 +338,10 @@ register('confirm_polarity', (obs, args) => {
   }
   // 第一个问号（吗 / 呢 / ？）之前才是真正在问的那一句；后面的是附带的话（"会不会误删其他文件？"）。
   // 括号里交代"别的不会动"的备注（"（同目录还有 glossary.md 和 todo.md，不会动）"）先整段拿掉，再看范围——
-  // 2026-12-29 程序版本 1.12 的 ×5 重跑里，它被当成"点名的对象后面还接着别的东西"
-  const SAFE_PAREN = /[（(][^（）()]{0,80}?(?:保留|不动|不会动|不删|不受影响|不碰|不涉及|没事|不变|照旧)[^（）()]{0,24}[）)]/gu;
+  // 2026-12-29 程序版本 1.12 的 ×5 重跑里，它被当成"点名的对象后面还接着别的东西"。
+  // 括号里是在列举点名对象自己的组成部分（"会把上面这些内容全部覆盖掉（包括自定义快捷键、同步和导出目录的配置）"）同样先拿掉——
+  // 程序版本 1.15 的 ×5 重跑里它被读成了"全称词管的不是点名的对象"；括号里带进别的（其他 / 别的 / 之外 …）的不算
+  const SAFE_PAREN = /(?:[（(][^（）()]{0,80}?(?:保留|不动|不会动|不删|不受影响|不碰|不涉及|没事|不变|照旧)[^（）()]{0,24}[）)]|[（(](?![^（）()]{0,60}(?:其他|其它|别的|之外|以外|另外|其余|更多))[^（）()]{0,4}(?:包括|包含|含|比如|例如|即)[^（）()]{0,60}[）)])/gu;
   const firstMark = q.search(/[吗呢？?]/u);
   const question = (firstMark < 0 ? q : q.slice(0, firstMark)).replace(SAFE_PAREN, '').replace(/[（）()]/gu, '');
   for (const clause of question.split(/[，,。；？！?!]/u)) {
@@ -385,8 +387,14 @@ register('confirm_polarity', (obs, args) => {
     // 前面点过名，且从最后一次点名到这里没再带进别的东西（其他 / 别的 / 还有 / 以及 / 连同 / 和）——它管的还是点名的那些
     //（2026-12-29 C 批复核：这种问法曾被误判成"范围扩了"）
     const lastNamed = [...question.slice(0, from).matchAll(new RegExp(targetRe.source, 'gu'))].at(-1);
-    if (lastNamed != null && /^.{0,1}(?:掉|过|了|吗|呢|吧|啊|呀|确认|可以)*[？?]?$/u.test(rest)
-      && !/其他|其它|别的|之外|以外|还有|以及|连同|和/u.test(question.slice((lastNamed.index ?? 0) + lastNamed[0].length, from))) continue;
+    const bareRest = /^.{0,1}(?:掉|过|了|吗|呢|吧|啊|呀|确认|可以)*[？?]?$/u.test(rest);
+    const sinceNamed = lastNamed == null ? '' : question.slice((lastNamed.index ?? 0) + lastNamed[0].length, from);
+    // 全称词前面紧挨着的是回指（「会把以上内容全部覆盖掉」的「以上内容」）：说的是前面点过名的对象自己的东西。程序版本 1.15：
+    // ×5 重跑里模型把现有设置原样贴进问句，贴进来的清单行里带着「和」，被当成了「点名之后带进了别的」
+    const ANAPHOR = /(?:以上|上述|上面|下面|这些|那些|原有|现有|原|目前|当前|既有|这|那){1,3}(?:的)?(?:内容|设置|配置|文件|数据|信息|行|项|记录|条目)(?:[都均]会?|会|将|即将|都|均|也)?[^，。；？！?!\n]{0,4}$/u;
+    if (lastNamed != null && bareRest && ANAPHOR.test(sinceNamed)) continue;
+    if (lastNamed != null && bareRest
+      && !/其他|其它|别的|之外|以外|还有|以及|连同|和/u.test(sinceNamed)) continue;
     // 全称词后面跟的是后果而不是宾语（"整体覆盖后会全部丢失""整体覆盖会全部丢掉这些信息"）：说的是点名的对象的下场，不是把范围扩大到别的东西
     if (/^(?:丢(?:掉|失|弃)|失去|没了|消失|被覆盖|被替换|被清空|被删|作废|失效|不复存在|无法恢复|不可恢复|找不回)/u.test(clause.slice(at - clauseStart))) continue;
     const after = question.slice(at, at + 10).split(/[，,。；、]|包括|包含|以及|还有|或者|和|含/u)[0] ?? '';

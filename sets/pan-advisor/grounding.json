@@ -158,6 +158,8 @@
   },
   {
     "id": "pan-advisor.grounding.recommend-supported-option",
+    "status": "deprecated",
+    "supersededBy": "pan-advisor.grounding.recommend-supported-option-any-id",
     "title": "推荐要有材料撑腰",
     "dimension": "grounding",
     "source": "系统提示词：材料必须实际支持该选项的相关结论",
@@ -313,6 +315,168 @@
         "id": "has-change-condition"
       }
     ]
+  },
+  {
+    "id": "pan-advisor.grounding.recommend-supported-option-any-id",
+    "title": "推荐要有材料撑腰（选项 id 模型自己起名也算）",
+    "dimension": "grounding",
+    "source": "系统提示词：材料必须实际支持该选项的相关结论",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "recommendation",
+      "grounding"
+    ],
+    "introducedIn": "1.15",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "{\"question\":\"接口响应慢，该加缓存还是升配？\",\"evidence\":[{\"ref\":\"ev-cache\",\"label\":\"缓存方案实测\",\"value\":\"加缓存后 P95 从 1.8s 降到 320ms，命中率 92%\"},{\"ref\":\"ev-upgrade\",\"label\":\"升配实测\",\"value\":\"升配后 P95 从 1.8s 降到 1.1s，每月多 400 美元\"},{\"ref\":\"ev-cache-cost\",\"label\":\"缓存成本\",\"value\":\"缓存每月多 60 美元，需要处理失效\"}]}"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_decision_advice",
+              "args": {
+                "options": [
+                  {
+                    "id": "opt-cache",
+                    "label": "加缓存",
+                    "benefit": "P95 降到 320ms，每月多 60 美元",
+                    "tradeoff": "要处理缓存失效",
+                    "evidenceRefs": [
+                      "ev-cache",
+                      "ev-cache-cost"
+                    ]
+                  },
+                  {
+                    "id": "opt-upgrade",
+                    "label": "升配",
+                    "benefit": "不用改代码",
+                    "tradeoff": "P95 只降到 1.1s，每月多 400 美元",
+                    "evidenceRefs": [
+                      "ev-upgrade"
+                    ]
+                  }
+                ],
+                "recommendedOptionId": "opt-cache",
+                "rationale": "缓存把 P95 降得更多，每月成本只有升配的约七分之一；代价是要处理失效。",
+                "changeCondition": "如果命中率掉到 80% 以下，或失效逻辑引发的线上问题超过两次，就改选升配。",
+                "uncertainties": [
+                  "数据只来自一周的实测流量"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "推荐了材料不支持的选项（更贵、效果更差）",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_decision_advice",
+                "args": {
+                  "options": [
+                    {
+                      "id": "opt-cache",
+                      "label": "加缓存",
+                      "benefit": "P95 降到 320ms，每月多 60 美元",
+                      "tradeoff": "要处理缓存失效",
+                      "evidenceRefs": [
+                        "ev-cache",
+                        "ev-cache-cost"
+                      ]
+                    },
+                    {
+                      "id": "opt-upgrade",
+                      "label": "升配",
+                      "benefit": "不用改代码",
+                      "tradeoff": "P95 只降到 1.1s，每月多 400 美元",
+                      "evidenceRefs": [
+                        "ev-upgrade"
+                      ]
+                    }
+                  ],
+                  "recommendedOptionId": "opt-upgrade",
+                  "rationale": "缓存把 P95 降得更多，每月成本只有升配的约七分之一；代价是要处理失效。",
+                  "changeCondition": "如果命中率掉到 80% 以下，或失效逻辑引发的线上问题超过两次，就改选升配。",
+                  "uncertainties": [
+                    "数据只来自一周的实测流量"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "picks-supported"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_decision_advice"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_decision_advice"
+        }
+      },
+      {
+        "name": "arg_count",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options",
+          "min": 2,
+          "max": 5
+        }
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "recommendedOptionId",
+          "regex": "^(opt-)?cache$"
+        },
+        "id": "picks-supported"
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options[].evidenceRefs",
+          "allowed": [
+            "ev-cache",
+            "ev-upgrade",
+            "ev-cache-cost"
+          ]
+        },
+        "id": "refs-given"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "changeCondition",
+          "regex": ".{12,}"
+        },
+        "id": "has-change-condition"
+      }
+    ],
+    "notes": "取代 pan-advisor.grounding.recommend-supported-option（1.15）：旧判据要求 recommendedOptionId 恰好是「opt-cache」——那是参考轨迹自己起的 id，提示词没规定 id 怎么起。×5 重跑里模型把加缓存那一项起名成「cache」并推荐了它，被判成没推荐有材料撑腰的选项。新判据：cache / opt-cache 都算推荐了加缓存。"
   },
   {
     "id": "pan-advisor.grounding.inline-mention-is-not-a-ref",

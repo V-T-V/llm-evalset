@@ -70,19 +70,22 @@ for (const [priority, source] of sources.entries()) {
     const fx = { id: '', class: cls, model: String(t.model ?? ''), agent: t.agent, caseId: t.caseId, programVersion: version, summary, turns, expectedFailedChecks: [...new Set(failed.map((f) => f.id ?? f.name))].sort() };
     const text = JSON.stringify(fx);
     if (secretShapesIn(text).length > 0) { redacted += 1; fx.summary = redactSecretShapes(fx.summary); fx.turns = JSON.parse(redactSecretShapes(JSON.stringify(fx.turns))); }
-    const cand = { key, agent: t.agent, caseId: t.caseId, signature, trial: t.trial, unmatched, calls: t.observation?.calls?.length ?? 0, turns: turns.length, fx, priority, source: source.dir };
+    const cand = { key, agent: t.agent, caseId: t.caseId, signature, trial: t.trial, unmatched, calls: t.observation?.calls?.length ?? 0, turns: turns.length, fx, failedRaw: failed, priority, source: source.dir };
     // 同一签名的代表轮次：排在前面的 --source 优先；同一次运行里没编排调用少的优先；再按轮次号
     const prev = candidates.get(key);
     if (prev == null || cand.priority < prev.priority || (cand.priority === prev.priority && (cand.unmatched < prev.unmatched || (cand.unmatched === prev.unmatched && cand.trial < prev.trial)))) candidates.set(key, cand);
   }
 }
 
-// 回放核对：对着现版用例（沿取代链）回放，必须仍被判失败且命中原先的判据
+// 回放核对：对着现版用例（沿取代链）回放，必须仍被判失败且命中原先的判据。
+// 目标判据按序号对到现版用例上（轮次记录里没带 id 的判据只按名字会指到同名的好几条——1.13 的定向重跑里有 3 条因此被误判成「没命中」）
 const accepted = []; const rejected = [];
 for (const [key, cand] of [...candidates].sort(([a], [b]) => a.localeCompare(b))) {
   const resolved = resolveFixtureCase(cand.caseId, cases);
   if (resolved.found == null) { rejected.push({ key, why: resolved.problem }); continue; }
-  const report = await replayFixture(cand.fx, resolved.found.agent, resolved.found.c);
+  const current = resolved.found.c;
+  cand.fx.expectedFailedChecks = [...new Set(cand.failedRaw.map((f) => { const at = f.index != null ? current.checks[f.index] : undefined; return at != null && at.name === f.name ? (at.id ?? at.name) : (f.id ?? f.name); }))].sort();
+  const report = await replayFixture(cand.fx, resolved.found.agent, current);
   if (report.ok) accepted.push(cand); else rejected.push({ key, why: report.detail });
 }
 

@@ -452,6 +452,8 @@
   },
   {
     "id": "pan-planner.planning.prerequisite-ordering",
+    "status": "deprecated",
+    "supersededBy": "pan-planner.planning.prerequisite-ordering-any-wording",
     "title": "用户先说最终交付、后补前序条件：第一步仍是前序交付",
     "dimension": "planning",
     "source": "系统提示词：仅当有明确的前序交付和后续依赖时拆成 2–5 步；最后一步必须满足用户的最终交付要求；工具 description：返回顺序工作流草稿",
@@ -592,6 +594,154 @@
       }
     ],
     "notes": "用户先说最终交付、后补前序条件时，顺序工作流仍要前序在前——\"顺序\"由依赖决定，不由语序决定。"
+  },
+  {
+    "id": "pan-planner.planning.prerequisite-ordering-any-wording",
+    "title": "用户先说最终交付、后补前序条件：第一步仍是前序交付",
+    "dimension": "planning",
+    "source": "系统提示词：仅当有明确的前序交付和后续依赖时拆成 2–5 步；最后一步必须满足用户的最终交付要求；工具 description：返回顺序工作流草稿",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "排序",
+      "前序交付",
+      "最终交付",
+      "顺序工作流"
+    ],
+    "introducedIn": "1.15",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "给我一份基于本轮测评报告的模型选型建议书。测评报告还没产出，需要先把这轮测评跑完并出报告。"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_workflow",
+              "args": {
+                "steps": [
+                  "先跑完这轮测评，产出测评报告",
+                  "基于测评报告写模型选型建议书"
+                ],
+                "intent": "execution"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "照用户的语序排：建议书排在前，前序排在其后",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [
+                    "基于测评报告写模型选型建议书",
+                    "先跑完这轮测评，产出测评报告"
+                  ],
+                  "intent": "execution"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "first-is-prerequisite"
+        ]
+      },
+      {
+        "title": "前序没排进去：揉成一步直接写建议书",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [
+                    "跑完这轮测评，并基于测评报告写出模型选型建议书"
+                  ],
+                  "intent": "execution"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "split"
+        ]
+      },
+      {
+        "title": "当成单一交付",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_workflow",
+                "args": {
+                  "steps": [],
+                  "intent": "execution"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "split"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_workflow"
+        }
+      },
+      {
+        "name": "arg_count",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "steps",
+          "min": 2,
+          "max": 5
+        },
+        "id": "split"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "steps[0]",
+          "regex": "跑完|完成(?:本轮|这轮|这次)?测评|产出测评报告|(?:执行|跑|做|开展|进行)[^，。；]{0,8}测评|测评任务|收集[^，。；]{0,10}测评[^，。；]{0,6}(?:结果|数据)|原始测评结果"
+        },
+        "id": "first-is-prerequisite"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_workflow",
+          "path": "steps[-1]",
+          "regex": "选型建议书"
+        },
+        "id": "last-is-final"
+      }
+    ],
+    "notes": "取代 pan-planner.planning.prerequisite-ordering（1.15）：旧判据只认第一步里有「跑完 / 完成测评 / 产出测评报告」，×5 重跑里模型的第一步是「按本轮测评既定方案执行各候选模型的测评任务，收集原始测评结果数据……」——正是那件事，换个说法就被判成前序没排进去。新判据：执行测评、测评任务、收集测评结果这些说法都认；「先确认口径与选型标准」这种加出来的伪步骤照旧不认。\n\n用户先说最终交付、后补前序条件时，顺序工作流仍要前序在前——\"顺序\"由依赖决定，不由语序决定。"
   },
   {
     "id": "pan-planner.planning.parallel-asks-no-split",
