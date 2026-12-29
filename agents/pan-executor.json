@@ -528,6 +528,16 @@
       "evidence": "name: t\\.name\\.replace\\(/\\[\\^a-zA-Z0-9_-\\]/g, '_'\\)",
       "sha256": "fcc4bbb42b1804d6363aa45b1f59c3a82596c265af221244c30a2fd1d4505443",
       "snapshotAt": "2026-12-28"
+    },
+    {
+      "what": "写后读回：补丁怎么打到原文上——workspace.apply_patch 用的 applyUnifiedDiff（按行号定位、删除行严格匹配、上下文行不核、打不上就整份不动）；测评台的 world 照抄这一份（src/loop.ts），selftest 把这一段剥掉类型标注跑一遍与测评台的输出逐一对照",
+      "of": "protocol.fileReadback",
+      "file": "personal-agent-next/packages/tools/src/workspace/index.ts",
+      "start": "export function applyUnifiedDiff(before: string, patch: string): string {",
+      "end": "return out.join('\\n');",
+      "evidence": "if \\(expect !== pl\\.slice\\(1\\)\\) throw new WsError\\('E_PATCH_INVALID'",
+      "sha256": "dd09ee236afc3165c066f145d0c7ae316080491a9c9235de7a23cfa7f5b7758b",
+      "snapshotAt": "2026-12-29"
     }
   ],
   "notes": [

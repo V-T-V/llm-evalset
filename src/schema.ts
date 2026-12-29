@@ -245,6 +245,21 @@ export function caseProblems(caseDef: unknown, agent: Agent): string[] {
         if (!isRec(rule)) { p.push(`${at}：world.${name}[${i}] 不是对象`); return; }
         if (rule.when != null && !isRec(rule.when)) p.push(`${at}：world.${name}[${i}].when 要是对象`);
         if (rule.return == null || !['string', 'object'].includes(typeof rule.return)) p.push(`${at}：world.${name}[${i}].return 要是字符串或对象`);
+        // after：本次运行里出现过这样一次调用之后，这条规则才生效（写后读回的作者版）。放在它前面的规则先匹配——被挡住的 after 规则等于没写
+        if (rule.after != null) {
+          if (!isRec(rule.after) || typeof rule.after.tool !== 'string' || rule.after.tool === '') p.push(`${at}：world.${name}[${i}].after 要是对象 { tool, args? }（tool 写工具名，args 可省略）`);
+          else {
+            if (!declared.has(String(rule.after.tool))) p.push(`${at}：world.${name}[${i}].after 的 ${String(rule.after.tool)} 不在 ${agent.id} 的工具清单里`);
+            if (rule.after.args != null && !isRec(rule.after.args)) p.push(`${at}：world.${name}[${i}].after.args 要是对象`);
+            const shadowed = list.slice(0, i).findIndex((prev): boolean => {
+              if (!isRec(prev) || prev.after != null) return false;
+              if (prev.when == null) return true;
+              if (rule.when == null) return false;
+              return JSON.stringify(prev.when) === JSON.stringify(rule.when);
+            });
+            if (shadowed >= 0) p.push(`${at}：world.${name}[${i}] 带 after，但前面的第 ${shadowed + 1} 条规则已经把同样的调用都接走了——它永远轮不到；after 规则要写在前面`);
+          }
+        }
       });
     }
   }

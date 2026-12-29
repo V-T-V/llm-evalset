@@ -19,8 +19,12 @@
  *  新判据 confirm_polarity（确认问句的方向与范围）与 dropped_calls（一轮里没被执行的调用）；
  *  循环行为的协议字段必须有带 evidence 的出处锚点，否则在档案里声明为测评台假设（结果里打折）；
  *  结果目录边界（运行 ID 统一规则、拒绝符号链接）；csv 导出的公式文本化；
- *  源码版本留痕（Git 位置 + 源码摘要）；网络护栏（不发模型的命令一律只许访问回环地址）。 */
-export const EVALSET_VERSION = '1.8';
+ *  源码版本留痕（Git 位置 + 源码摘要）；网络护栏（不发模型的命令一律只许访问回环地址）。
+ *  1.9（2026-12-29，真实模型冒烟 A / B 两批之后的修正）：world 记得住写成功的文件——整文件写入之后再读同一路径，返回模型写进去的内容；
+ *  补丁照抄旗舰的 applyUnifiedDiff 打到读过的原文上（编排说成功却打不上的，记 fileEffect: unapplied，show 里标出来）；
+ *  没编排的调用回一句中性的"当前环境不支持"，不再对模型提"测评台"；show 的"正文被输出上限挤掉"只在 finish_reason = length 时说。
+ *  模型看到的工具返回变了，1.9 之前的结果与之后的不可比（compare / diff 会提示）。 */
+export const EVALSET_VERSION = '1.9';
 
 export interface EvidenceRules {
   /** 每条用例至少重复多少次，才谈得上稳定性 */

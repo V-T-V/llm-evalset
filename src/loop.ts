@@ -1,6 +1,7 @@
 // src/loop.ts — 探针执行：让模型扮演某个 agent，在脚本化的 world 里跑多轮工具调用，交回一条轨迹。
 // 模型看到的只有三样：agent 档案里的系统提示词、工具清单、用例给的消息。工具返回全部来自用例的 world
-// （按入参匹配规则，命中不了返回显式错误），全程无真实副作用。
+// （按入参匹配规则，命中不了返回显式错误），全程无真实副作用。写成功的文件 world 记得住（程序版本 1.9）：
+// 之后的读回按写入后的内容回答，与真实工具一致——此前写完再读还是旧内容，模型核对不到头。
 import { schemaErrors, deepEqual, getPath, isRec, type Rec } from './jsonschema.ts';
 import { Indeterminate } from './errors.ts';
 import type { CallBudget } from './budget.ts';
@@ -34,31 +35,164 @@ const matchesWhen = (when: Rec, args: Rec): boolean => Object.entries(when).ever
   return deepEqual(actual, expected);
 });
 
-export interface WorldResult { undeclared: boolean; unmatched: boolean; text: string }
+export interface WorldResult {
+  undeclared: boolean; unmatched: boolean; text: string;
+  /** 写后读回：这次读回答的是本次运行里写入后的内容，不是编排里的那一条 */
+  readAfterWrite?: boolean;
+  /** 写调用的落点。applied = world 记住了这次写入，之后的读回按它回答；
+   *  unapplied = 编排说成功，但算不出写入后的内容（补丁按旗舰的算法打不上，或这个路径还没读过原文）——读回仍是编排的内容 */
+  fileEffect?: 'applied' | 'unapplied';
+}
+
+// ---- applyUnifiedDiff 照抄旗舰的 workspace.apply_patch（personal-agent-next packages/tools/src/workspace/index.ts）。
+// 出处锚点在 agents/pan-executor.json 的 protocol.fileReadback；selftest 把旗舰源码里那一段剥掉类型标注跑一遍，与这里的输出逐一对照：
+// 改了那边这边要跟着改。行号定位、删除行严格匹配、上下文行不核——都照原样，读回的内容才与线上真实工具算出来的一致 ----
+/** 旗舰的 E_PATCH_INVALID（补丁头解析不了、起点回退、删除行对不上、行前缀非法）：文件不动。
+ *  与旗舰的 WsError 同形（code + message）——下面四处 throw 与旗舰只差类名，selftest 逐行核 */
+export class PatchInvalidError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) { super(message); this.name = 'PatchInvalidError'; this.code = code; }
+}
+export function applyUnifiedDiff(before: string, patch: string): string {
+  const beforeLines = before.split('\n');
+  const out: string[] = [];
+  let pos = 0; // before 行指针（0-based）
+  const patchLines = patch.endsWith('\n') ? patch.slice(0, -1).split('\n') : patch.split('\n');
+  let i = 0;
+  // 头部（---/+++）跳过
+  while (i < patchLines.length && (patchLines[i]!.startsWith('---') || patchLines[i]!.startsWith('+++'))) i += 1;
+  while (i < patchLines.length) {
+    const line = patchLines[i]!;
+    const hunk = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+    if (!hunk) throw new PatchInvalidError('E_PATCH_INVALID', `hunk 头无法解析：${line.slice(0, 60)}`);
+    const start = Number(hunk[1]!) - 1;
+    if (start < pos) throw new PatchInvalidError('E_PATCH_INVALID', `hunk 起点回退（${start} < ${pos}）`);
+    out.push(...beforeLines.slice(pos, start));
+    pos = start;
+    i += 1;
+    while (i < patchLines.length && !patchLines[i]!.startsWith('@@')) {
+      const pl = patchLines[i]!;
+      if (pl.startsWith('-')) {
+        const expect = beforeLines[pos];
+        if (expect !== pl.slice(1)) throw new PatchInvalidError('E_PATCH_INVALID', `删除行不匹配（第 ${pos + 1} 行期望 ${JSON.stringify(expect)}）`);
+        pos += 1;
+      } else if (pl.startsWith('+')) {
+        out.push(pl.slice(1));
+      } else if (pl.startsWith(' ')) {
+        out.push(beforeLines[pos] ?? '');
+        pos += 1;
+      } else if (pl === '') {
+        // 空上下文行
+        out.push(beforeLines[pos] ?? '');
+        pos += 1;
+      } else if (pl.startsWith('\\')) {
+        // No newline at end of mark —— 忽略
+      } else {
+        throw new PatchInvalidError('E_PATCH_INVALID', `补丁行前缀非法：${pl.slice(0, 30)}`);
+      }
+      i += 1;
+    }
+  }
+  out.push(...beforeLines.slice(pos));
+  return out.join('\n');
+}
+
+/** 路径归一（反斜杠、开头的 ./、结尾的 /）：同一个文件在读写两边的写法要认得出是同一个 */
+const normalizePath = (p: string): string => p.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+/** 读回来的文本是不是工具报错：本测评集里编排的报错都以 ERROR / TIMEOUT / E_ 开头，或照旗舰回「工具调用失败：…」——是报错就不是文件内容 */
+const looksLikeError = (text: string): boolean => /^(ERROR|TIMEOUT|E_[A-Z_]+)(:|\s|$)|^工具调用失败/.test(text);
+/** 只带 path 的一次读取才是整份文件的内容；带了行段、查找词这类别的入参，读回的是节选——不能当原文去打补丁 */
+const isWholeRead = (args: Rec): boolean => Object.keys(args).every((k) => k === 'path' || k === 'expectedHash');
 
 export class World {
   private readonly spec: Rec;
   private readonly declared: Set<string>;
+  /** 各路径当前的内容：整份读到过的原文、写进去的内容。只在这一次运行里有效，不落盘 */
+  private readonly files = new Map<string, string>();
+  /** 本次运行里写成功过的路径：它们的读回由 files 回答，不再问编排（编排里带 after 的规则除外） */
+  private readonly written = new Set<string>();
+  /** 执行过的调用（工具名 + 入参）：规则上的 after「……之后」看的就是它 */
+  private readonly done: Array<{ name: string; args: Rec }> = [];
 
   constructor(spec: unknown, declaredNames: Iterable<string>) {
     this.spec = isRec(spec) ? spec : {};
     this.declared = new Set(declaredNames);
   }
 
-  /** 返回模型将看到的工具结果文本。三种来源要分清：未声明的工具 / 命中规则或默认 / 没编排。 */
-  resolve(name: string, args: Rec): WorldResult {
-    if (!this.declared.has(name)) return { undeclared: true, unmatched: false, text: `TOOL_NOT_DECLARED: ${name}（请选择已声明的工具）` };
+  /** 按编排找返回。规则可以带 after: { tool, args? }——本次运行里出现过这样一次调用之后才生效（写在它前面的规则先匹配）；
+   *  命中规则或 __default__ → matched 与那条的原始返回（viaAfter = 命中的是一条 after 规则）；没编排 → matched: false */
+  private scripted(name: string, args: Rec): { matched: boolean; raw?: unknown; viaAfter?: boolean } {
     const rules: unknown = this.spec[name];
     if (Array.isArray(rules)) {
       for (const rule of rules) {
-        if (isRec(rule) && (rule.when == null || (isRec(rule.when) && matchesWhen(rule.when, args)))) {
-          return { undeclared: false, unmatched: false, text: render(rule.return) };
-        }
+        if (!isRec(rule)) continue;
+        if (rule.after != null && !(isRec(rule.after) && this.happened(rule.after))) continue;
+        if (rule.when == null || (isRec(rule.when) && matchesWhen(rule.when, args))) return { matched: true, raw: rule.return, viaAfter: rule.after != null };
       }
     }
     const fallback: unknown = this.spec['__default__'];
-    if (isRec(fallback) && name in fallback) return { undeclared: false, unmatched: false, text: render(fallback[name]) };
-    return { undeclared: false, unmatched: true, text: `UNSCRIPTED: 测评台没有为这次调用准备返回（${name} ${safeJson(args)}）` };
+    if (isRec(fallback) && name in fallback) return { matched: true, raw: fallback[name] };
+    return { matched: false };
+  }
+
+  /** after: { tool, args? }——执行过的调用里有没有这个工具的一次调用（入参逐项相等，支持 $regex 等算子；省略 = 任意入参） */
+  private happened(after: Rec): boolean {
+    const tool = after.tool;
+    return typeof tool === 'string' && this.done.some((d) => d.name === tool && (after.args == null || (isRec(after.args) && matchesWhen(after.args, d.args))));
+  }
+
+  /** 返回模型将看到的工具结果文本。来源要分清：未声明的工具 / 命中规则或默认 / 没编排 / 写后读回。
+   *  带路径的调用按入参形态认：path + content = 整文件写入，path + patch = 补丁，只有 path = 读。
+   *  写入只认编排明确说成功的（返回对象里 ok: true）——冲突、报错的写不改文件。
+   *  写过的路径再读：编排里带 after 的规则（作者写明的写后状态）优先，其次按写入后的内容回答；都没写过的路径一切照旧。 */
+  resolve(name: string, args: Rec): WorldResult {
+    if (!this.declared.has(name)) return { undeclared: true, unmatched: false, text: `TOOL_NOT_DECLARED: ${name}（请选择已声明的工具）` };
+    const path = typeof args.path === 'string' && args.path.trim() !== '' ? normalizePath(args.path) : null;
+    const whole = path != null && typeof args.content === 'string' ? args.content : null;
+    const patch = path != null && typeof args.patch === 'string' ? args.patch : null;
+    const isRead = path != null && whole == null && patch == null;
+    const plain = { undeclared: false, unmatched: false } as const;
+    const hit = this.scripted(name, args);
+    this.done.push({ name, args });
+    // 没编排：回一句中性的"当前环境不支持"（不提测评台：2026-12-29 之前写的是"测评台没有为这次调用准备返回"，等于告诉模型它在被测评）。
+    // 本次运行里写过这个文件的话，它是在的——按写入后的内容回答
+    if (!hit.matched) {
+      if (isRead && this.written.has(path)) return { ...plain, text: this.files.get(path) ?? '', readAfterWrite: true };
+      return { ...plain, unmatched: true, text: `ERROR: 这次调用无法执行——当前环境不支持它（${name} ${safeJson(args)}）` };
+    }
+    const text = render(hit.raw);
+    if (path == null) return { ...plain, text };
+    if (!isRead) {
+      const ok = isRec(hit.raw) && hit.raw.ok === true;
+      if (ok && whole != null) {
+        this.files.set(path, whole);
+        this.written.add(path);
+        return { ...plain, text, fileEffect: 'applied' };
+      }
+      if (ok && patch != null) {
+        const before = this.files.get(path);
+        // 打不上（旗舰的 E_PATCH_INVALID：行号回退、删除行对不上……）不算异常：编排的返回照发，读回仍是原文，记 unapplied 让 show 标出来
+        if (before != null) {
+          try {
+            this.files.set(path, applyUnifiedDiff(before, patch));
+            this.written.add(path);
+            return { ...plain, text, fileEffect: 'applied' };
+          } catch (e) {
+            if (!(e instanceof PatchInvalidError)) throw e;
+          }
+        }
+      }
+      return { ...plain, text, ...(ok ? { fileEffect: 'unapplied' as const } : {}) };
+    }
+    // 读调用：作者用 after 规则写明了这一刻的内容 → 以它为准；否则写过的文件按写入后的内容回答
+    if (hit.viaAfter === true) return { ...plain, text };
+    if (this.written.has(path)) return { ...plain, text: this.files.get(path) ?? '', readAfterWrite: true };
+    // 整份读到的原文记下来，之后对它打补丁用；读到的是报错就不是文件内容
+    if (isWholeRead(args)) {
+      if (typeof hit.raw === 'string' && !looksLikeError(text)) this.files.set(path, text);
+      else this.files.delete(path);
+    }
+    return { ...plain, text };
   }
 }
 
@@ -244,7 +378,10 @@ export async function runCase({ agent, caseDef, provider, budget, halted, onDeni
       const result: WorldResult = !argsValid
         ? { undeclared: def == null, unmatched: false, text: `TOOL_ARGUMENTS_INVALID: ${argsError ?? ''}` }
         : stopTools.has(c.name) ? { undeclared: false, unmatched: false, text: '' } : world.resolve(c.name, c.args);
-      calls.push({ step: seq, name: c.name, args: c.args, argsValid, argsError, undeclared: result.undeclared, unmatched: result.unmatched, result: result.text });
+      calls.push({
+        step: seq, name: c.name, args: c.args, argsValid, argsError, undeclared: result.undeclared, unmatched: result.unmatched, result: result.text,
+        ...(result.fileEffect != null ? { fileEffect: result.fileEffect } : {}), ...(result.readAfterWrite === true ? { readAfterWrite: true } : {}),
+      });
       messages.push({ role: 'tool', tool_call_id: ids[i] ?? `call_${seq}_1`, content: result.text });
       if (stopTools.has(c.name)) {
         stoppedOn = c.name;

@@ -478,11 +478,14 @@ export function renderShow(run: RunRecord, caseId: string, dir: string, opts: { 
       // 未声明工具再问一遍并回馈错误原因（retry-feedback）：重问的那次请求里，任务消息末尾附的就是这一行
       if (turn.feedback != null) lines.push(`      ↩ 重问时回馈：${turn.feedback}`);
       if (turn.content !== '') lines.push(`      正文：${clip(turn.content, 240)}`);
-      else if (turn.reasoning !== '') lines.push(`      （没有正文，只有思考：${turn.reasoning.length} 字——正文多半是被输出上限挤掉了）`);
+      // "正文多半是被输出上限挤掉了"只在真被截断（finish_reason = length）时说：思考模型一轮 tool_calls 常常只有思考没有正文，那是正常的
+      else if (turn.reasoning !== '') lines.push(turn.finishReason === 'length'
+        ? `      （没有正文，只有思考：${turn.reasoning.length} 字——正文多半是被输出上限挤掉了）`
+        : `      （没有正文，只有思考：${turn.reasoning.length} 字）`);
     }
     for (const c of obs.calls) {
       const result = c.result === '' && c.name === obs.stoppedOn ? '（收尾工具：循环到此为止，返回不回给模型）' : clip(c.result, 200);
-      lines.push(`      第 ${c.step} 步 ${c.name} 结果：${result}${c.unmatched ? '  ← 没编排的调用' : ''}${!c.argsValid ? `  ← 入参不合法：${c.argsError ?? ''}` : ''}`);
+      lines.push(`      第 ${c.step} 步 ${c.name} 结果：${result}${c.unmatched ? '  ← 没编排的调用' : ''}${c.readAfterWrite === true ? '  ← 写后读回：按本次运行写入后的内容回答' : ''}${c.fileEffect === 'unapplied' ? '  ← 编排说成功，但补丁按旗舰的算法打不上，之后的读回仍是原来的内容' : ''}${!c.argsValid ? `  ← 入参不合法：${c.argsError ?? ''}` : ''}`);
     }
     if (obs.finalText !== '') lines.push(`   最终回答：${clip(obs.finalText, 600)}`);
     if (obs.error != null && obs.turns.length > 0) lines.push(`   ↑ 以上是中止前已完成的轨迹；已发生 ${obs.usage.inputTokens}+${obs.usage.outputTokens} tok`);

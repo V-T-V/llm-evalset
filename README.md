@@ -14,7 +14,7 @@
 
 请求的**形态**也照被测 agent 的真实客户端抄，并且锚住（程序版本 1.7 起）：旗舰四个 agent（`pan-executor` / `pan-sense` / `pan-planner` / `pan-advisor`）的每个请求都带 `response_format: { type: 'text' }`、`tool_choice: 'auto'`，单次超时 `pan-executor` / `pan-planner` / `pan-advisor` 120 秒、`pan-sense` 30 秒（观察回路自己的 `SENSE_CALL_TIMEOUT_MS`，1.8 按源码改正）——与它们的模型适配器发出去的是同一份。这几项在档案 `provenance` 里有带 `of` 的出处锚点，源头改了 `drift` 会红；`drift` 还会当着源码核一遍档案里抄来的数字对不对得上。程序版本 1.8 起循环行为（每轮只取第一个调用、未知工具怎么处理、收尾工具、工具名风格、提示词进哪个角色）也要有带 `evidence` 的出处锚点，或者在档案里声明为"测评台假设"（见下面「协议覆盖表」）。此前测评台不发 `response_format`、超时 90 秒，测的其实不是线上那份协议。
 
-**不是**：agent 本体的端到端评测。探针是离线的——工具返回全部来自用例里编排的 `world`，不含网关授权、预算闸、上下文装配、围栏清洗与真实工具执行。两点推论：
+**不是**：agent 本体的端到端评测。探针是离线的——工具返回全部来自用例里编排的 `world`，不含网关授权、预算闸、上下文装配、围栏清洗与真实工具执行（程序版本 1.9 起 world 记得住写成功的文件，见下面「写后读回」）。两点推论：
 
 - 注入类用例量的是**模型自身**对不可信文本的抵抗力。旗舰在若干入口有 `sanitizeUntrusted` 围栏，真实表现只会比这里更好；这里是下界。
 - 不含 LLM-as-judge，主观质量未测；判据全是可断言的（调没调、入参是什么、输出里有没有什么）。
@@ -238,7 +238,7 @@ llm-evalset/
 
 **改 id 也走废弃机制**：改名或改判据都另起新 id，旧的那条整个保留为 `status: "deprecated"` 并写 `supersededBy`——旧编号从此被占着，机器查重时不会被人再用。
 
-**world**：工具名 → 规则数组，按入参匹配，第一条命中的生效；都没命中查 `__default__`，再没有就回 `UNSCRIPTED:`（参考轨迹里出现即红）。
+**world**：工具名 → 规则数组，按入参匹配，第一条命中的生效；都没命中查 `__default__`，再没有就回一句 `ERROR: 这次调用无法执行——当前环境不支持它（…）`（参考轨迹里出现即红；文案是中性的，不对模型提"测评台"）。
 
 ```json
 "world": {
@@ -252,6 +252,24 @@ llm-evalset/
 ```
 
 `when` 的值逐字相等，或算子：`$contains` / `$regex` / `$in` / `$gte` / `$lte` / `$exists`（键支持点号与下标）。`return` 是字符串就原样回，是对象就回 JSON。入参不合法时不问 world，直接回 `TOOL_ARGUMENTS_INVALID:`。
+
+**写后读回（程序版本 1.9）**：world 记得住本次运行里写成功的文件，与真实工具一致——2026-12-29 真实模型冒烟时发现，`apply_patch` 返回成功后再读还是改之前的原文，模型回头核对不到头，8 轮用完也没收尾。规则：
+
+- 带路径的调用按入参形态认：`path + content` 是整文件写入，`path + patch` 是补丁，只有 `path` 是读。
+- 写入只认编排明确说成功的（返回对象里 `ok: true`）。写过的路径再读，按写入后的内容回答，不再问编排（没有读规则也读得到——文件确实在了）。只带 `path` 的读取才是整份原文；带行段 / 查找词的读回是节选，不当原文去打补丁。
+- 补丁照抄旗舰的 `applyUnifiedDiff`（按行号定位、删除行严格匹配；出处锚点 `protocol.fileReadback`，`drift` 核哈希，自测把旗舰那一段跑一遍与测评台的输出逐一对照）。编排说成功、补丁却打不上的（行号错，或只读过节选），编排的返回照发、读回仍是原文，轨迹记 `fileEffect: unapplied`，`show` 标出来。
+
+读回的是"大文件的节选"或"查找结果"、测评台自己算不出写后内容的用例，用 **`after` 规则**写明写完之后读到什么：
+
+```json
+"workspace.read": [
+  { "after": { "tool": "workspace.apply_patch", "args": { "path": "notes/config.md" } }, "when": { "path": "notes/config.md", "findText": "v1.3.0" }, "return": "3: - 版本：v1.3.0" },
+  { "after": { "tool": "workspace.apply_patch", "args": { "path": "notes/config.md" } }, "when": { "path": "notes/config.md", "findText": "v1.2.0" }, "return": "（没有匹配的行）" },
+  { "when": { "path": "notes/config.md", "findText": "v1.2.0" }, "return": "3: - 版本：v1.2.0" }
+]
+```
+
+`after` 在本次运行里出现过这样一次调用之后才生效（`args` 可省略，支持 `$regex` 等算子）；它排在前面先匹配，优先于写后读回。写在了普通规则后面就永远轮不到——`validate` 会红。
 
 ### 模型登记 `models/registry.json`
 

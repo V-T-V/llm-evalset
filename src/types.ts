@@ -100,6 +100,10 @@ export interface CaseMessage {
 export interface WorldRule {
   /** 入参匹配：值逐字相等，或 { $contains | $regex | $in | $gte | $lte | $exists } 算子；省略 = 通配 */
   when?: Rec;
+  /** 「……之后」才生效（V1.9）：本次运行里出现过 after.tool 的一次调用（入参逐项相等，支持算子；省略 = 任意入参）之后，这条规则才参与匹配。
+   *  写后读回的作者版：补丁落在只给了节选的大文件上、查找式读取这类测评台自己算不出写后内容的场合，由用例写明写完之后读到什么。
+   *  规则按顺序匹配，after 规则要写在它要盖过的那条前面。 */
+  after?: { tool: string; args?: Rec };
   return: unknown;
 }
 
@@ -242,6 +246,10 @@ export interface ExecutedCall {
   undeclared: boolean;
   unmatched: boolean;
   result: string;
+  /** 写调用的落点（V1.9）：applied = world 记住了这次写入；unapplied = 编排说成功，但补丁按旗舰的算法打不上（或没读过原文）——读回仍是编排的内容 */
+  fileEffect?: 'applied' | 'unapplied';
+  /** 这次读回答的是本次运行里写入后的内容，不是编排里的那一条（V1.9） */
+  readAfterWrite?: boolean;
 }
 
 export interface TurnRecord {

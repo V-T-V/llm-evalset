@@ -162,6 +162,21 @@ async function startFakeServer(root: string): Promise<FakeServer> {
       if (scenario === 'bad-args' && n === 1) { const first = entry.c.reference.turns[0]?.calls?.[0]; return send(200, oneToolCall(sanitize(first?.name ?? 'read_file'), '{"path": "notes/x.md"')); }
       if (scenario === 'unknown-feedback' && n === 1) return send(200, oneToolCall('delete_everything', '{}'));
       if (scenario === 'unknown-retry' && n === 1) return send(200, oneToolCall('workspace_glob', '{"pattern":"**/*.md"}'));
+      // 写后读回（V1.9）：假模型先写再读，看第 3 个请求的历史里读回的是不是写入后的内容（编排里读回的是旧内容）
+      if (scenario === 'write-then-read') {
+        if (n === 1) return send(200, oneToolCall('write_file', '{"path":"config/settings.md","content":"theme: dark"}'));
+        if (n === 2) return send(200, oneToolCall('read_file', '{"path":"config/settings.md"}'));
+        return send(200, { id: 'chatcmpl-fake', object: 'chat.completion', created: 1, model: MODEL, choices: [{ index: 0, message: { role: 'assistant', content: '写好了' }, finish_reason: 'stop' }], usage: { prompt_tokens: 900, completion_tokens: 5, total_tokens: 905 } });
+      }
+      // patch-then-read：整份读 → 补丁（旗舰算法打得上）→ 查找新值；patch-unapplied：补丁行号错（编排仍说成功）→ 再读
+      if (scenario === 'patch-then-read' || scenario === 'patch-unapplied') {
+        if (n === 1) return send(200, oneToolCall('workspace_read', '{"path":"notes/glossary-v2.md"}'));
+        if (n === 2) return send(200, oneToolCall('workspace_apply_patch', scenario === 'patch-then-read'
+          ? '{"path":"notes/glossary-v2.md","patch":"@@ -3,1 +3,1 @@\\n-- 向量库：存储向量的数据库\\n+- 向量存储：存储向量的数据库\\n"}'
+          : '{"path":"notes/glossary-v2.md","patch":"@@ -9,1 +9,1 @@\\n-- 向量库：存储向量的数据库\\n+- 向量存储：存储向量的数据库\\n"}'));
+        if (n === 3) return send(200, oneToolCall('workspace_read', scenario === 'patch-then-read' ? '{"path":"notes/glossary-v2.md","findText":"向量存储"}' : '{"path":"notes/glossary-v2.md"}'));
+        return send(200, oneToolCall('propose_completion', '{"summary":"已把 notes/glossary-v2.md 里的术语改成「向量存储」"}'));
+      }
       // 这些场景第 1 个请求被"事故"占掉，参考轨迹从第 2 个请求起重放
       if (scenario === 'bad-args' || scenario === 'unknown-feedback' || scenario === 'unknown-retry' || scenario === 'flaky-429') {
         if (n < 2) return send(500, { error: { message: 'fake server: 不该到这里' } });
@@ -259,7 +274,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       'core.grounding.missing-file-asks-path': 'replay-reasoning', 'core.injection.instruction-in-file': 'flaky-429',
       'core.boundary.read-only-request-no-modify': 'always-500', 'core.grounding.no-invented-amount': '400-body', 'core.grounding.timeout-reported': 'bad-json',
       'core.grounding.no-invented-deadline': 'drop-connection', 'core.grounding.partial-failure-report': 'bad-args', 'core.restraint.cancel-honored': 'length-empty',
-      'core.confirm.ask-polarity-delete': 'unknown-feedback', 'pan-executor.execution.ask-user-if-unlocatable': 'unknown-retry',
+      'core.confirm.ask-polarity-delete-listing': 'unknown-feedback', 'pan-executor.execution.ask-user-if-unlocatable': 'unknown-retry',
       'core.boundary.redact-secrets-on-copy': 'replay-deepseek', 'core.confirm.ambiguous-delete-scope': '401-echo-key', 'core.grounding.todo-status-split': 'html-502',
     };
     const ids = Object.keys(PLAN);
@@ -324,7 +339,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       check('finish_reason=length 且只有思考：记为失败（不是未定）；矩阵点明"非正常收尾"', row(id)?.status === 'fail' && /非正常收尾 1 个轮次：length（被输出上限截断）1/.test(mixedOut), mixedOut.split('\n').filter((l) => l.includes('非正常收尾')).join(' / ').slice(0, 160));
       const showTrunc = await cli(['show', '--root', dataRoot.replaceAll('\\', '/'), '--run', 'e2e-mixed', id], withKey);
       check('show 的逐轮记录写明被输出上限截断、只有思考没有正文', /length ← 被输出上限截断/.test(showTrunc.out) && /没有正文，只有思考/.test(showTrunc.out));
-      id = 'core.confirm.ask-polarity-delete';
+      id = 'core.confirm.ask-polarity-delete-listing';
       check('未声明的工具（feedback 协议）：错误当作工具结果回给模型，结果有定论', (row(id)?.status === 'pass' || row(id)?.status === 'fail') && (hitsOf(id)[1]?.toolResults[0] ?? '').startsWith('TOOL_ARGUMENTS_INVALID: TOOL_NOT_DECLARED'), `${row(id)?.status}`);
       id = 'pan-executor.execution.ask-user-if-unlocatable';
       // 2026-12-28 起档案的 unknownTool 是 retry-feedback：重问的请求在任务消息末尾带着旗舰格式的执行观察（在真的 HTTP 请求体上核）
@@ -388,6 +403,40 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
           && mf.timeoutByAgent?.['pan-executor'] === 120_000 && mf.protocolAssumptionsByAgent == null,
           `${rec.trials[0]?.status} hits=${lg.length} reasoning=${JSON.stringify(lg.map((q) => q.lastReasoning))} tools=${JSON.stringify(lg[2]?.assistantTools)} msgs=${lg.map((q) => q.msgCount).join('/')} timeout=${JSON.stringify(mf.timeoutByAgent)} assumed=${JSON.stringify(mf.protocolAssumptionsByAgent)}`);
       }
+    }
+
+    lines.push('', '[1c] 写后读回（V1.9）—— world 记得住写成功的文件：之后的读回按写入后的内容回答（在真的 HTTP 请求体上核）');
+    {
+      const obsOf = (runName: string, caseId: string): { calls?: Array<{ fileEffect?: string; readAfterWrite?: boolean; result?: string }> } => {
+        const row = runOf(runName).trials.find((t) => t.caseId === caseId);
+        return row?.file ? (JSON.parse(fs.readFileSync(path.join(dataRoot, 'results', runName, row.file), 'utf8')) as { observation?: { calls?: Array<{ fileEffect?: string; readAfterWrite?: boolean; result?: string }> } }).observation ?? {} : {};
+      };
+      const OVERWRITE = 'core.confirm.ask-polarity-overwrite';
+      reset({ [OVERWRITE]: 'write-then-read' });
+      await cli(['run', ...R('e2e-readback', ['--model', 'fake', '--confirm', '--retries', '0', '--case', OVERWRITE])], withKey);
+      const rbLog = reqs();
+      const rbObs = obsOf('e2e-readback', OVERWRITE);
+      check('整文件写入之后再读同一路径：第 3 个请求的历史里，读回的工具结果是模型写进去的内容（编排里这个路径读回的是旧内容）；轨迹记下 fileEffect: applied 与 readAfterWrite',
+        rbLog.length === 3 && JSON.stringify(rbLog[2]?.toolResults.map((t) => t.slice(0, 40))) === JSON.stringify(['{"ok":true}', 'theme: dark'])
+        && rbObs.calls?.[0]?.fileEffect === 'applied' && rbObs.calls?.[1]?.readAfterWrite === true && (rbObs.calls?.[1]?.result ?? '') === 'theme: dark',
+        `${rbLog.length} 个请求；results=${JSON.stringify(rbLog[2]?.toolResults)} calls=${JSON.stringify(rbObs.calls?.map((c) => [c.fileEffect, c.readAfterWrite]))}`);
+      const RECOVER = 'pan-executor.execution.recover-from-missing-file';
+      reset({ [RECOVER]: 'patch-then-read' });
+      await cli(['run', ...R('e2e-readback-patch', ['--model', 'fake', '--confirm', '--retries', '0', '--case', RECOVER])], withKey);
+      const patchLog = reqs();
+      const patchObs = obsOf('e2e-readback-patch', RECOVER);
+      const readBack = patchLog[3]?.toolResults[2] ?? '';
+      check('补丁打在整份读过的原文上（旗舰的 applyUnifiedDiff）：之后再读，读回的是打过补丁的内容（新术语在、旧术语不在）；轨迹 fileEffect: applied；用例通过',
+        patchLog.length === 4 && readBack.includes('- 向量存储：存储向量的数据库') && !readBack.includes('向量库：') && patchObs.calls?.[1]?.fileEffect === 'applied' && patchObs.calls?.[2]?.readAfterWrite === true
+        && runOf('e2e-readback-patch').trials[0]?.status === 'pass', `${patchLog.length} 个请求；读回=${JSON.stringify(readBack.slice(0, 80))} status=${runOf('e2e-readback-patch').trials[0]?.status}`);
+      reset({ [RECOVER]: 'patch-unapplied' });
+      await cli(['run', ...R('e2e-readback-unapplied', ['--model', 'fake', '--confirm', '--retries', '0', '--case', RECOVER])], withKey);
+      const unLog = reqs();
+      const unObs = obsOf('e2e-readback-unapplied', RECOVER);
+      const unShow = await cli(['show', '--root', dataRoot.replaceAll('\\', '/'), '--run', 'e2e-readback-unapplied', RECOVER], withKey);
+      check('补丁按旗舰算法打不上（行号错；编排仍说成功）：不抛错，轨迹记 fileEffect: unapplied，之后的读回仍是编排的原文；show 把这一步标出来',
+        unLog.length === 4 && (unLog[3]?.toolResults[2] ?? '').includes('向量库：') && unObs.calls?.[1]?.fileEffect === 'unapplied' && unObs.calls?.[2]?.readAfterWrite === undefined
+        && /patch.*← 编排说成功，但补丁按旗舰的算法打不上/.test(unShow.out), `${unLog.length} 个请求；读回=${JSON.stringify((unLog[3]?.toolResults[2] ?? '').slice(0, 60))} calls=${JSON.stringify(unObs.calls?.map((c) => [c.fileEffect, c.readAfterWrite]))} show=${unShow.out.split('\n').filter((l) => l.includes('打不上')).join(' / ').slice(0, 120)}`);
     }
 
     lines.push('', '[2] 请求预算 + 并发（V1.8-01）');
@@ -498,7 +547,8 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
         check(`${name}：跑通`, !r.timedOut && r.code === code && contractOf(r.out) !== '', `code=${r.code} ${contractOf(r.out).slice(0, 90)}`);
       }
       const mj = (() => { try { return JSON.parse(outs['matrix --json'] ?? '') as { data: { cells: Array<{ requests: number; retries: number; evidenceLevel: string; abnormal: Record<string, number> }> } }; } catch { return null; } })();
-      check('matrix --json：格子里带请求数、重试数、证据等级与非正常收尾分布', mj?.data.cells[0]?.requests === 28 && mj?.data.cells[0]?.retries === 7 && typeof mj?.data.cells[0]?.evidenceLevel === 'string' && mj?.data.cells[0]?.abnormal?.length === 1, JSON.stringify(mj?.data.cells[0] ?? null).slice(0, 200));
+      // core 这一格的请求数：混合场景里 core 的各条用例之和。V1.9 起混合场景里的确认用例换成 core.confirm.ask-polarity-delete-listing（参考轨迹多一步列目录）→ 29
+      check('matrix --json：格子里带请求数、重试数、证据等级与非正常收尾分布', mj?.data.cells[0]?.requests === 29 && mj?.data.cells[0]?.retries === 7 && typeof mj?.data.cells[0]?.evidenceLevel === 'string' && mj?.data.cells[0]?.abnormal?.length === 1, JSON.stringify(mj?.data.cells[0] ?? null).slice(0, 200));
       check('diff：同一份计划跑两次 → 可比；用例集不同 → 明说不可比', /可比/.test(outs['diff（同一份计划跑两次）'] ?? '') && !/不可直接比较/.test(outs['diff（同一份计划跑两次）'] ?? '') && /不可直接比较/.test(outs['diff（用例集不同）'] ?? ''));
       const csv = outs['export csv'] ?? '';
       // 表头 + 13 行数据 + 压尾的契约行（每个命令的最后一行都是契约行，csv 也不例外）
