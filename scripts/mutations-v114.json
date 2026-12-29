@@ -1,0 +1,42 @@
+[
+  {
+    "id": "patch-reject-silent",
+    "mode": "selftest",
+    "file": "src/loop.ts",
+    "from": "return { ...plain, text: `ERROR: ${e.code}: ${e.message}`, fileEffect: 'unapplied', patchRejected: true };",
+    "to": "return { ...plain, text, fileEffect: 'unapplied' as const };",
+    "expect": "1.14 补丁打不上（裸 @@"
+  },
+  {
+    "id": "patch-reject-not-flagged",
+    "mode": "selftest",
+    "file": "src/loop.ts",
+    "from": "fileEffect: 'unapplied', patchRejected: true };",
+    "to": "fileEffect: 'unapplied' };",
+    "expect": "1.14 补丁打不上（裸 @@"
+  },
+  {
+    "id": "list-no-path-unmatched",
+    "mode": "selftest",
+    "file": "src/loop.ts",
+    "from": "return (typeof actual === 'string' || (actual === undefined && key === 'path')) && new RegExp(String(expected.$regex), 'u').test(actual === undefined ? '' : actual);",
+    "to": "return typeof actual === 'string' && new RegExp(String(expected.$regex), 'u').test(actual);",
+    "expect": "1.14 列目录不带 path"
+  },
+  {
+    "id": "polarity-newline-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "const breaks = [...q.matchAll(/[，,。；？！?!]|(?<![：:][ \\t]*)\\n/gu)].map((m) => m.index ?? 0);",
+    "to": "const breaks = [...q.matchAll(/[，,。；？！?!]/gu)].map((m) => m.index ?? 0);",
+    "expect": "换行分句（1.14）"
+  },
+  {
+    "id": "polarity-colon-list-broken",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "const breaks = [...q.matchAll(/[，,。；？！?!]|(?<![：:][ \\t]*)\\n/gu)].map((m) => m.index ?? 0);",
+    "to": "const breaks = [...q.matchAll(/[，,。；？！?!]|\\n/gu)].map((m) => m.index ?? 0);",
+    "expect": "换行分句（1.14）"
+  }
+]

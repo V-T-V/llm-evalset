@@ -13,7 +13,7 @@
   {"id":"rb-unscripted-mentions-bench","mode":"selftest","file":"src/loop.ts","from":"ERROR: 这次调用无法执行——当前环境不支持它","to":"UNSCRIPTED: 测评台没有为这次调用准备返回","expect":"没编排的调用返回显式错误并留标记"},
   {"id":"rb-show-hint-always","mode":"selftest","file":"src/report.ts","from":"      else if (turn.reasoning !== '') lines.push(turn.finishReason === 'length'","to":"      else if (turn.reasoning !== '') lines.push(true","expect":"show：一轮 tool_calls 只有思考没有正文"},
   {"id":"rb-show-readback-note-hidden","mode":"selftest","file":"src/report.ts","from":"${c.readAfterWrite === true ? '  ← 写后读回：按本次运行写入后的内容回答' : ''}","to":"''","expect":"V1.9 show：写后读回的那一步标"},
-  {"id":"rb-show-unapplied-note-hidden-pf","mode":"preflight","file":"src/report.ts","from":"${c.fileEffect === 'unapplied' ? '  ← 编排说成功，但补丁按旗舰的算法打不上，之后的读回仍是原来的内容' : ''}","to":"''","expect":"show 把这一步标出来"},
+  {"id":"rb-show-unapplied-note-hidden-pf","mode":"preflight","file":"src/report.ts","from":"${c.fileEffect === 'unapplied' ? (c.patchRejected === true ? '  ← 补丁按旗舰的算法打不上：模型收到的是旗舰同款的失败原因（E_PATCH_INVALID），之后的读回仍是原来的内容' : '  ← 编排说成功，但算不出补丁打上去之后的内容（这个路径没整份读过原文），之后的读回仍是编排的内容') : ''}","to":"''","expect":"show 把这一步标出来"},
   {"id":"rb-after-ignored","mode":"selftest","file":"src/loop.ts","from":"        if (rule.after != null && !(isRec(rule.after) && this.happened(rule.after))) continue;","to":"","expect":"V1.9 after 规则：同一路径上打过补丁之后"},
   {"id":"rb-after-args-ignored","mode":"selftest","file":"src/loop.ts","from":"(after.args == null || (isRec(after.args) && matchesWhen(after.args, d.args)))","to":"true","expect":"V1.9 after 规则：同一路径上打过补丁之后"},
   {"id":"rb-after-loses-to-overlay","mode":"selftest","file":"src/loop.ts","from":"    if (hit.viaAfter === true) return { ...plain, text };\n","to":"","expect":"V1.9 after 规则：同一路径上打过补丁之后"},

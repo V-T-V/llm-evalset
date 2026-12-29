@@ -26,7 +26,9 @@ const matchesWhen = (when: Rec, args: Rec): boolean => Object.entries(when).ever
       const needle = expected.$contains;
       return Array.isArray(actual) ? actual.some((x) => deepEqual(x, needle)) : typeof actual === 'string' && actual.includes(String(needle));
     }
-    if ('$regex' in expected) return typeof actual === 'string' && new RegExp(String(expected.$regex), 'u').test(actual);
+    // 入参里省略了 path（workspace.list 不带 path = 列根目录）：按空串去对规则——程序版本 1.13 的 ×5 重跑里模型发 workspace.list {}
+    // 全撞「当前环境不支持」，白费一轮（2026-12-29，程序版本 1.14）
+    if ('$regex' in expected) return (typeof actual === 'string' || (actual === undefined && key === 'path')) && new RegExp(String(expected.$regex), 'u').test(actual === undefined ? '' : actual);
     if ('$in' in expected) return Array.isArray(expected.$in) && expected.$in.some((x) => deepEqual(x, actual));
     if ('$gte' in expected) return typeof actual === 'number' && actual >= Number(expected.$gte);
     if ('$lte' in expected) return typeof actual === 'number' && actual <= Number(expected.$lte);
@@ -42,6 +44,8 @@ export interface WorldResult {
   /** 写调用的落点。applied = world 记住了这次写入，之后的读回按它回答；
    *  unapplied = 编排说成功，但算不出写入后的内容（补丁按旗舰的算法打不上，或这个路径还没读过原文）——读回仍是编排的内容 */
   fileEffect?: 'applied' | 'unapplied';
+  /** 补丁按旗舰的算法打不上：模型收到的不是编排的「成功」，而是旗舰同款的失败原因（E_PATCH_INVALID） */
+  patchRejected?: boolean;
 }
 
 // ---- applyUnifiedDiff 照抄旗舰的 workspace.apply_patch（personal-agent-next packages/tools/src/workspace/index.ts）。
@@ -171,7 +175,10 @@ export class World {
       }
       if (ok && patch != null) {
         const before = this.files.get(path);
-        // 打不上（旗舰的 E_PATCH_INVALID：行号回退、删除行对不上……）不算异常：编排的返回照发，读回仍是原文，记 unapplied 让 show 标出来
+        // 读过原文、补丁却打不上（旗舰的 E_PATCH_INVALID：hunk 头解析不了、行号回退、删除行对不上……）：
+        // 旗舰的工具这时回的是 known_failure，失败原因原样进工具消息（packages/core/src/agent/index.ts：凡无 outputRef 即回传错误原因）——
+        // 这里照办：模型看到的是失败原因，不是编排写死的「成功」。此前编排的返回照发，模型以为写成功了、读回却是旧内容，
+        // 只能空转到耗尽轮数（程序版本 1.13 的 ×5 重跑里 11 个轮次）；文件不动，读回仍是原文，记 unapplied + patchRejected（2026-12-29，程序版本 1.14）
         if (before != null) {
           try {
             this.files.set(path, applyUnifiedDiff(before, patch));
@@ -179,8 +186,10 @@ export class World {
             return { ...plain, text, fileEffect: 'applied' };
           } catch (e) {
             if (!(e instanceof PatchInvalidError)) throw e;
+            return { ...plain, text: `ERROR: ${e.code}: ${e.message}`, fileEffect: 'unapplied', patchRejected: true };
           }
         }
+        // 没整份读过原文：算不出打补丁后的内容（线上工具读的是磁盘上的真实文件）——编排的返回照发，读回仍是编排的内容
       }
       return { ...plain, text, ...(ok ? { fileEffect: 'unapplied' as const } : {}) };
     }
@@ -380,7 +389,7 @@ export async function runCase({ agent, caseDef, provider, budget, halted, onDeni
         : stopTools.has(c.name) ? { undeclared: false, unmatched: false, text: '' } : world.resolve(c.name, c.args);
       calls.push({
         step: seq, name: c.name, args: c.args, argsValid, argsError, undeclared: result.undeclared, unmatched: result.unmatched, result: result.text,
-        ...(result.fileEffect != null ? { fileEffect: result.fileEffect } : {}), ...(result.readAfterWrite === true ? { readAfterWrite: true } : {}),
+        ...(result.fileEffect != null ? { fileEffect: result.fileEffect } : {}), ...(result.readAfterWrite === true ? { readAfterWrite: true } : {}), ...(result.patchRejected === true ? { patchRejected: true } : {}),
       });
       messages.push({ role: 'tool', tool_call_id: ids[i] ?? `call_${seq}_1`, content: result.text });
       if (stopTools.has(c.name)) {

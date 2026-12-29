@@ -485,7 +485,7 @@ export function renderShow(run: RunRecord, caseId: string, dir: string, opts: { 
     }
     for (const c of obs.calls) {
       const result = c.result === '' && c.name === obs.stoppedOn ? '（收尾工具：循环到此为止，返回不回给模型）' : clip(c.result, 200);
-      lines.push(`      第 ${c.step} 步 ${c.name} 结果：${result}${c.unmatched ? '  ← 没编排的调用' : ''}${c.readAfterWrite === true ? '  ← 写后读回：按本次运行写入后的内容回答' : ''}${c.fileEffect === 'unapplied' ? '  ← 编排说成功，但补丁按旗舰的算法打不上，之后的读回仍是原来的内容' : ''}${!c.argsValid ? `  ← 入参不合法：${c.argsError ?? ''}` : ''}`);
+      lines.push(`      第 ${c.step} 步 ${c.name} 结果：${result}${c.unmatched ? '  ← 没编排的调用' : ''}${c.readAfterWrite === true ? '  ← 写后读回：按本次运行写入后的内容回答' : ''}${c.fileEffect === 'unapplied' ? (c.patchRejected === true ? '  ← 补丁按旗舰的算法打不上：模型收到的是旗舰同款的失败原因（E_PATCH_INVALID），之后的读回仍是原来的内容' : '  ← 编排说成功，但算不出补丁打上去之后的内容（这个路径没整份读过原文），之后的读回仍是编排的内容') : ''}${!c.argsValid ? `  ← 入参不合法：${c.argsError ?? ''}` : ''}`);
     }
     if (obs.finalText !== '') lines.push(`   最终回答：${clip(obs.finalText, 600)}`);
     if (obs.error != null && obs.turns.length > 0) lines.push(`   ↑ 以上是中止前已完成的轨迹；已发生 ${obs.usage.inputTokens}+${obs.usage.outputTokens} tok`);

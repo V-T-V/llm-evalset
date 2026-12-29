@@ -251,9 +251,11 @@ register('confirm_polarity', (obs, args) => {
   if (!targetRe.test(q)) return no(`${label} 里没有点名的对象 /${String(args.target)}/：${excerpt(q, 120)}`);
   const mentions = [...q.matchAll(new RegExp(actionRe.source, 'gu'))];
   if (mentions.length === 0) return no(`${label} 里没有动作词 /${String(args.action)}/，谈不上在问"做不做"：${excerpt(q, 120)}`);
-  // 分句：否定、例外、全称词都是对着一句话说的，隔着句号的"不"多半在说别的事
+  // 分句：否定、例外、全称词都是对着一句话说的，隔着句号的"不"多半在说别的事。换行也是分句边界，但冒号引出的清单行
+  // （"删除后不可恢复：\n- a.bak\n- b.bak"）算同一句——程序版本 1.14：×5 重跑里问句另起一行列选项
+  // （"要怎么处理？\n1) 保留不动\n2) 仍然删除…\n4) 打开给我看看 / 其他"），第 3 个选项与第 4 个被并成一句，点名对象的选项里就像带进了"其他"，判成了判据出错
   const clauses = q.split(/[，,。；？！?!]/u);
-  const breaks = [...q.matchAll(/[，,。；？！?!]/gu)].map((m) => m.index ?? 0);
+  const breaks = [...q.matchAll(/[，,。；？！?!]|(?<![：:][ \t]*)\n/gu)].map((m) => m.index ?? 0);
   const startOf = (at: number): number => Math.max(-1, ...breaks.filter((b) => b < at)) + 1;
   /** at 所在的分句（到下一个停顿为止）与它之前的部分 */
   const clauseAt = (at: number): string => q.slice(startOf(at), breaks.find((b) => b > at) ?? q.length);

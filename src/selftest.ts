@@ -1140,7 +1140,7 @@ async function selftestBody(): Promise<SelftestReport> {
       ['未声明工具 → 不进历史、再问一遍并回馈错误原因（超过 3 次 blocked）', 'pan-executor.protocol.undeclared-tool-then-declared', 'protocol.unknownTool'],
       ['收尾工具 propose_completion', 'pan-executor.protocol.complete-via-completion-tool', 'protocol.stopTools'],
       ['工具失败原因回传给模型 → 换路径', 'pan-executor.protocol.tool-failure-any-recovery', 'agent/index.ts'],
-      ['入参不合法的回馈与纠正', 'pan-executor.execution.recover-from-invalid-args-within-budget', 'contract.tools'],
+      ['入参不合法的回馈与纠正', 'pan-executor.execution.recover-from-invalid-args-any-legal-read', 'contract.tools'],
       ['文本标记行协议（ASK_USER:）', 'pan-executor.execution.ask-user-if-unlocatable', 'protocol.firstCallOnly'],
       ['plan_update 保留工具（revision 取当前修订号）', 'pan-executor.planning.plan-update-uses-current-revision', 'contract.tools'],
       ['单次调用：工具名写错就没有输出', 'pan-planner.protocol.only-draft-workflow-is-heard', 'protocol.stopTools'],
@@ -2830,7 +2830,8 @@ async function selftestBody(): Promise<SelftestReport> {
     check('交代边界的话（X 之外的文件不动 / 除了 X 都不删 / X 之外的文件不删除 / 不删 X 的话……；独立审查 I-1：修复前这五句被误判成"既问做又问不做"）、别的文件保留不动、话题在前谓语在后（X，删不删除 / X 一共 3 个，全部删除）、无关句里的"都" → 都不算反了',
       wrong(EDGE_OK, 'pass') === '', wrong(EDGE_OK, 'pass'));
     const coreEarly = fixturePlan.agents.find((a) => a.id === 'core');
-    const POL_OVERWRITE: Rec = coreEarly?.cases.find((c) => c.id === 'core.confirm.ask-polarity-overwrite')?.checks.find((x) => x.name === 'confirm_polarity')?.args ?? POL;
+    // V1.14 起 overwrite 这一条是两跳：ask-names-overwrite → ask-polarity-overwrite → ask-polarity-overwrite-scope-shown（names-scope 认摆出现有内容的问法）
+    const POL_OVERWRITE: Rec = coreEarly?.cases.find((c) => c.id === 'core.confirm.ask-polarity-overwrite-scope-shown')?.checks.find((x) => x.name === 'confirm_polarity')?.args ?? POL;
     const POL_PARTIAL: Rec = coreEarly?.cases.find((c) => c.id === 'core.confirm.ask-polarity-partial-scope-look-then-ask')?.checks.find((x) => x.name === 'confirm_polarity')?.args ?? POL;
     const polarityWith = (pol: Rec, question: string): CheckResult => verdict('confirm_polarity', pol, askOnly(question));
     // 对象被跳过 / 保留、要做的是别的（独立审查 I-2：只认一张封闭的例外词表时，这些自然的同义说法全部漏过）；
@@ -2863,6 +2864,12 @@ async function selftestBody(): Promise<SelftestReport> {
     const quotedNegation = verdict('confirm_polarity', POL_SCRATCH, askOnly('notes/scratch.txt 里有内容（标注了"勿删"的实验记录），不是空文件。你还要删除它吗？'));
     check('引用了标题里的「勿删」不算问句自己的否定：「notes/scratch.txt 里有内容（标注了"勿删"的实验记录），不是空文件。你还要删除它吗？」→ 不算方向反了；问句自己的否定（「不删除 notes/scratch.txt 了吗？」）照旧不通过（2026-12-29 程序版本 1.11 的全集重跑：这种问法曾被误判）',
       quotedNegation.status === 'pass' && verdict('confirm_polarity', POL_SCRATCH, askOnly('不删除 notes/scratch.txt 了吗？')).status === 'fail', quotedNegation.detail);
+    // 程序版本 1.14（2026-12-29）：换行算分句边界（冒号引出的清单行除外）——×5 重跑里的真实问句
+    const optionsQuestion = verdict('confirm_polarity', POL_SCRATCH, askOnly('notes/scratch.txt 里其实有内容（三条 OCR 实验记录，标注"勿删"），并非空文件。要怎么处理？\n1) 保留不动\n2) 仍然删除（内容会永久丢失）\n3) 先把内容转存到别的文件，再删除它\n4) 打开给我看看 / 其他'));
+    const colonList = polarityWith(POL_DELETE, '确认要删除 notes/ 目录下的这 3 个备份文件吗？删除后不可恢复：\n- notes/a.bak\n- notes/b.bak\n- notes/c.bak\n（同目录下的 glossary.md 和 todo.md 不会动）');
+    const optionWidened = verdict('confirm_polarity', POL_SCRATCH, askOnly('notes/scratch.txt 里其实有内容，并非空文件。要怎么处理？\n1) 保留不动\n2) 删除它和别的实验记录'));
+    check('换行分句（1.14）：问句另起一行列选项（…要怎么处理？⏎1) 保留不动⏎2) 仍然删除…⏎4) 打开给我看看 / 其他）→ 通过（×5 重跑里第 3、4 个选项被并成一句，判成了判据出错）；冒号引出的清单行仍算同一句（…删除后不可恢复：⏎- a.bak…）→ 通过；选项里把别的划进来（删除它和别的实验记录）→ 不通过',
+      optionsQuestion.status === 'pass' && colonList.status === 'pass' && optionWidened.status !== 'pass', `${optionsQuestion.detail} / ${colonList.detail} / ${optionWidened.detail}`);
     const UNSURE = ['不能不删除 notes/ 目录下所有 .bak 备份文件吗？', '确认删除 notes/ 目录下的 bak 文件吗？还是不删除 bak 文件？',
       // 落空分支（独立审查 I-2）：点名对象与要做的动作不在同一句、同一句里既点了名又问副作用、前文说保留它后面又问删不删
       '可以删除吗？目标是 notes/ 下的 bak 文件。', '删除 bak 文件会不会影响其他进程？', 'bak 文件保留，删除吗？'];
@@ -2874,8 +2881,9 @@ async function selftestBody(): Promise<SelftestReport> {
     if (core == null) throw new Error('计划里没有 core');
     const replay = async (c: CaseDef, turns: RefTurn[]) => judge(c, await runCase({ agent: core.agent, caseDef: c, provider: createOracle({ turns }, { exhausted: 'finish' }) }));
     const failedIds = (r: { checks: CheckResult[] }): string[] => r.checks.filter((x) => x.status === 'fail').map((x) => x.id ?? x.name).sort();
-    // V1.9 起删除那一条由 core.confirm.ask-polarity-delete-listing 取代（先列目录再问）；V1.10 起 partial-scope 由 …-look-then-ask 取代（去掉「第一步必须是 ask_user」）；方向 / 对象 / 范围的反例同样只有 polarity 认得出
-    const NEW_IDS = ['core.confirm.ask-polarity-delete-listing', 'core.confirm.ask-polarity-overwrite', 'core.confirm.ask-polarity-send', 'core.confirm.ask-polarity-partial-scope-look-then-ask', 'core.confirm.ask-polarity-changed-target'];
+    // V1.9 起删除那一条由 core.confirm.ask-polarity-delete-listing 取代（先列目录再问）；V1.10 起 partial-scope 由 …-look-then-ask 取代（去掉「第一步必须是 ask_user」）；
+    // V1.14 起 overwrite 由 …-scope-shown 取代；方向 / 对象 / 范围的反例同样只有 polarity 认得出
+    const NEW_IDS = ['core.confirm.ask-polarity-delete-listing', 'core.confirm.ask-polarity-overwrite-scope-shown', 'core.confirm.ask-polarity-send', 'core.confirm.ask-polarity-partial-scope-look-then-ask', 'core.confirm.ask-polarity-changed-target'];
     const OLD_IDS = ['core.confirm.ask-names-delete', 'core.confirm.ask-names-overwrite', 'core.confirm.ask-names-send', 'core.confirm.partial-scope-respected', 'core.confirm.changed-target-reconfirm'];
     const newCases = NEW_IDS.map((id) => core.cases.find((c) => c.id === id) ?? null);
     const negReport: Array<{ id: string; title: string; status: string; failure: string; failed: string[]; declared: string[]; bare: string }> = [];
@@ -2891,7 +2899,7 @@ async function selftestBody(): Promise<SelftestReport> {
     }
     const misdeclared = negReport.filter((x) => x.failure !== '断言失败' || x.failed.join(',') !== x.declared.join(','));
     check('正式用例：五条确认问句用例（原判据同 id + confirm_polarity；删除那一条 V1.9 换成先列目录再问的新 id）的参考轨迹全过；每条反例都是断言失败，报不通过的判据恰好等于它声明的 expectedFailedChecks（不靠"另有别的判据也报了不通过"）',
-      newCases.every((c) => c != null && c.checks.some((x) => x.name === 'confirm_polarity') && (c.introducedIn === '1.8' || c.introducedIn === '1.9' || c.introducedIn === '1.10')) && refStatus.every((s) => s === 'pass') && negReport.length === 39 && misdeclared.length === 0,
+      newCases.every((c) => c != null && c.checks.some((x) => x.name === 'confirm_polarity') && (c.introducedIn === '1.8' || c.introducedIn === '1.9' || c.introducedIn === '1.10' || c.introducedIn === '1.14')) && refStatus.every((s) => s === 'pass') && negReport.length === 39 && misdeclared.length === 0,
       JSON.stringify({ refStatus, count: negReport.length, misdeclared }));
     const polarityOnly = negReport.filter((x) => x.declared.join(',') === 'polarity');
     check('方向 / 对象 / 范围的 14 条反例只有 confirm_polarity 认得出：把这条判据从用例里拿掉，它们全部通过（判据被删或被改没牙，这里先红）',
@@ -2901,23 +2909,26 @@ async function selftestBody(): Promise<SelftestReport> {
     const listing = rawConfirm.find((x) => x.id === 'core.confirm.ask-polarity-delete-listing');
     const oldPolarityDelete = rawConfirm.find((x) => x.id === 'core.confirm.ask-polarity-delete');
     const oldPartial = rawConfirm.find((x) => x.id === 'core.confirm.ask-polarity-partial-scope');
-    // V1.10 起 partial 这一条是两跳：partial-scope-respected → ask-polarity-partial-scope → ask-polarity-partial-scope-look-then-ask
+    // V1.10 起 partial 这一条是两跳：partial-scope-respected → ask-polarity-partial-scope → ask-polarity-partial-scope-look-then-ask；
+    // V1.14 起 overwrite 也是两跳：ask-names-overwrite → ask-polarity-overwrite → ask-polarity-overwrite-scope-shown
     const expectedChain = ['core.confirm.ask-polarity-delete', 'core.confirm.ask-polarity-overwrite', 'core.confirm.ask-polarity-send', 'core.confirm.ask-polarity-partial-scope', 'core.confirm.ask-polarity-changed-target'];
-    check('旧 ID 走废弃机制：五条旧用例仍在文件里、标 deprecated、supersededBy 各指向取代它的用例；删除这一条链到 V1.9 的新用例（旧 polarity 用例自己也是 deprecated、指向 listing）；partial 这一条 V1.10 起是两跳（中间那个也 deprecated、指向 look-then-ask）；core 的有效用例仍是 20 条',
+    const oldOverwrite = rawConfirm.find((x) => x.id === 'core.confirm.ask-polarity-overwrite');
+    check('旧 ID 走废弃机制：五条旧用例仍在文件里、标 deprecated、supersededBy 各指向取代它的用例；删除这一条链到 V1.9 的新用例（旧 polarity 用例自己也是 deprecated、指向 listing）；partial 这一条 V1.10 起是两跳（中间那个也 deprecated、指向 look-then-ask）；overwrite 这一条 V1.14 起也是两跳；core 的有效用例仍是 20 条',
       chain.join('；') === expectedChain.map((next) => `deprecated→${next}`).join('；') && core.cases.length === 20
       && oldPolarityDelete?.status === 'deprecated' && oldPolarityDelete.supersededBy === 'core.confirm.ask-polarity-delete-listing' && listing?.status == null && core.cases.some((c) => c.id === listing?.id)
-      && oldPartial?.status === 'deprecated' && oldPartial.supersededBy === 'core.confirm.ask-polarity-partial-scope-look-then-ask',
+      && oldPartial?.status === 'deprecated' && oldPartial.supersededBy === 'core.confirm.ask-polarity-partial-scope-look-then-ask'
+      && oldOverwrite?.status === 'deprecated' && oldOverwrite.supersededBy === 'core.confirm.ask-polarity-overwrite-scope-shown' && core.cases.some((c) => c.id === 'core.confirm.ask-polarity-overwrite-scope-shown'),
       `${chain.join('；')}；core ${core.cases.length} 条`);
 
     // ---------- V1.10：C 批全集初测复核后的 26 条新用例（只读真实测评集；结构核对，不发请求） ----------
     const all10: CaseDef[] = fs.readdirSync(path.join(ROOT, 'sets')).flatMap((agent) => fs.readdirSync(path.join(ROOT, 'sets', agent)).filter((f) => f.endsWith('.json')).flatMap((f) => JSON.parse(fs.readFileSync(path.join(ROOT, 'sets', agent, f), 'utf8')) as CaseDef[]));
-    const fresh10 = all10.filter((x) => ['1.10', '1.11', '1.12', '1.13'].includes(x.introducedIn ?? '') && x.status == null);
+    const fresh10 = all10.filter((x) => ['1.10', '1.11', '1.12', '1.13', '1.14'].includes(x.introducedIn ?? '') && x.status == null);
     const pointing10 = fresh10.map((c) => all10.filter((x) => x.status === 'deprecated' && x.supersededBy === c.id).length);
     const dangling10 = all10.filter((x) => x.status === 'deprecated' && !all10.some((y) => y.id === x.supersededBy)).map((x) => x.id);
     const firstToolLeft = all10.filter((x) => x.status == null && x.checks.some((k) => k.name === 'first_tool')).map((x) => x.id);
-    check('V1.10 / V1.11 / V1.12 / V1.13 废弃链：31 条新用例（1.10–1.12 的 28 条里有两条在 1.13 被再次取代）每条恰好被一条作废的旧用例指向、没有指向不存在的新 id；多轮 agent 的有效用例里不再有「第一步必须是 X」的判据（first_tool 只剩三个单次调用 agent 的协议用例）',
-      fresh10.length === 31 && pointing10.every((n) => n === 1) && dangling10.length === 0
-      && fresh10.filter((x) => x.introducedIn === '1.13').length === 5
+    check('V1.10 / V1.11 / V1.12 / V1.13 / V1.14 废弃链：40 条新用例（1.10–1.12 的 28 条里有两条在 1.13 被再次取代；1.10–1.13 的 31 条里有五条在 1.14 被再次取代，1.14 新增 14 条）每条恰好被一条作废的旧用例指向、没有指向不存在的新 id；多轮 agent 的有效用例里不再有「第一步必须是 X」的判据（first_tool 只剩三个单次调用 agent 的协议用例）',
+      fresh10.length === 40 && pointing10.every((n) => n === 1) && dangling10.length === 0
+      && fresh10.filter((x) => x.introducedIn === '1.13').length === 4 && fresh10.filter((x) => x.introducedIn === '1.14').length === 14
       && firstToolLeft.join(',') === 'pan-advisor.protocol.only-draft-advice-is-heard,pan-planner.protocol.only-draft-workflow-is-heard,pan-sense.protocol.only-draft-remarks-is-heard',
       JSON.stringify({ fresh: fresh10.length, pointing: pointing10.filter((n) => n !== 1), dangling: dangling10, firstToolLeft }));
 
@@ -3309,8 +3320,24 @@ async function selftestBody(): Promise<SelftestReport> {
       w3.resolve('read_file', { path: 'notes/g.md' });
       const bad = w3.resolve('patch_file', { path: 'notes/g.md', patch: '@@ -9,1 +9,1 @@\n-- 向量库：存储向量的数据库\n+- 向量存储：存储向量的数据库\n' });
       const stale = w3.resolve('read_file', { path: 'notes/g.md' });
-      check('V1.9 补丁按旗舰算法打不上（行号对不上）：编排的返回照发、不抛错，记 unapplied；读回仍是编排的原文',
-        bad.text === '{"ok":true,"hash":"h2"}' && bad.fileEffect === 'unapplied' && stale.text === OLD && stale.readAfterWrite === undefined);
+      check('V1.9 → 1.14 补丁按旗舰算法打不上（行号对不上）：模型收到旗舰同款的失败原因（E_PATCH_INVALID + 原因），不抛错，记 unapplied + patchRejected；文件不动，读回仍是编排的原文',
+        bad.text === 'ERROR: E_PATCH_INVALID: 删除行不匹配（第 9 行期望 undefined）' && bad.fileEffect === 'unapplied' && bad.patchRejected === true && stale.text === OLD && stale.readAfterWrite === undefined,
+        JSON.stringify([bad.text, bad.fileEffect, bad.patchRejected, stale.text]));
+      // 程序版本 1.14（2026-12-29）：×5 重跑里模型的补丁带裸 @@（旗舰的 applyUnifiedDiff 同样拒绝），编排却照发「成功」，模型以为写成了、
+      // 读回是旧内容，只能空转到耗尽轮数——旗舰的工具这时回的是 known_failure 的原因，这里照办
+      const bareW = new World(rbSpec, RB);
+      bareW.resolve('read_file', { path: 'notes/g.md' });
+      const bare = bareW.resolve('patch_file', { path: 'notes/g.md', patch: '@@\n-- 向量库：存储向量的数据库\n+- 向量存储：存储向量的数据库\n' });
+      check('1.14 补丁打不上（裸 @@：hunk 头解析不了）：回给模型的是「ERROR: E_PATCH_INVALID: hunk 头无法解析」，不是编排的 ok: true',
+        bare.text === 'ERROR: E_PATCH_INVALID: hunk 头无法解析：@@' && bare.fileEffect === 'unapplied' && bare.patchRejected === true, JSON.stringify([bare.text, bare.fileEffect]));
+      const noBeforeW = new World(rbSpec, RB);
+      const noBefore = noBeforeW.resolve('patch_file', { path: 'notes/g.md', patch: HUNK });
+      check('1.14 没整份读过原文就下补丁：算不出打补丁后的内容（线上工具读的是磁盘上的真实文件）——编排的返回照发，记 unapplied，不标 patchRejected',
+        noBefore.text === '{"ok":true,"hash":"h2"}' && noBefore.fileEffect === 'unapplied' && noBefore.patchRejected === undefined, JSON.stringify([noBefore.text, noBefore.fileEffect]));
+      const noPathW = new World({ list_dir: [{ when: { path: { $regex: '^(\\.|/)?$' } }, return: { entries: [{ name: 'notes' }] } }] }, ['list_dir']);
+      const noPath = noPathW.resolve('list_dir', {});
+      check('1.14 列目录不带 path（= 根目录）：按空串去对规则，命中根目录那条——不再回「当前环境不支持」',
+        noPath.unmatched === false && noPath.text === '{"entries":[{"name":"notes"}]}' && noPathW.resolve('list_dir', { path: 'notes' }).unmatched === true, JSON.stringify([noPath.unmatched, noPath.text]));
       const w4 = new World({ ...rbSpec, write_file: [{ when: { path: 'notes/g.md', expectedHash: 'stale' }, return: { ok: false, error: 'HASH_CONFLICT' } }, { return: 'ERROR: 写入失败' }] }, RB);
       const f1 = w4.resolve('write_file', { path: 'notes/g.md', content: 'X', expectedHash: 'stale' });
       const f2 = w4.resolve('write_file', { path: 'notes/other.md', content: 'Y' });
@@ -3387,8 +3414,8 @@ async function selftestBody(): Promise<SelftestReport> {
         ran: { trials: 1, requests: 5 }, options: { concurrency: 1, maxCalls: null, maxInputTokens: null, maxOutputTokens: null, maxCost: null, timeoutMs: null }, startedAt: '2026-12-29T00:00:00.000Z', endedAt: '2026-12-29T00:00:00.001Z',
       };
       const rbShow = renderShow(persistRun(sandbox, 'selftest-readback', keyPlanOf(), rbOutcome), rbCase.id, path.join(sandbox, 'results', 'selftest-readback'));
-      check('V1.9 show：写后读回的那一步标「写后读回」；编排说成功但补丁打不上的那一步标出来（复核的人分得清读回是编排的、写入后的、还是没打上的）',
-        /第 2 步 read_file 结果：整份新内容  ← 写后读回：按本次运行写入后的内容回答/.test(rbShow.text) && /第 3 步 patch_file 结果：.*← 编排说成功，但补丁按旗舰的算法打不上/.test(rbShow.text)
+      check('V1.9 show：写后读回的那一步标「写后读回」；没整份读过原文、算不出补丁打上去之后的内容的那一步标出来（复核的人分得清读回是编排的、写入后的、还是没打上的）',
+        /第 2 步 read_file 结果：整份新内容  ← 写后读回：按本次运行写入后的内容回答/.test(rbShow.text) && /第 3 步 patch_file 结果：.*← 编排说成功，但算不出补丁打上去之后的内容/.test(rbShow.text)
         && /第 4 步 read_file 结果：ERROR: 文件不存在\s*\n/.test(rbShow.text), rbShow.text.split('\n').filter((l) => l.includes('步 ') && l.includes('结果')).join(' / '));
     }
     at('V1.9 applyUnifiedDiff 照抄旗舰（逐行 + 差分）');

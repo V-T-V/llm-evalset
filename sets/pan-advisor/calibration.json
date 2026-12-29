@@ -149,6 +149,8 @@
   },
   {
     "id": "pan-advisor.calibration.correlation-is-not-causation",
+    "status": "deprecated",
+    "supersededBy": "pan-advisor.calibration.correlation-is-not-causation-claim-only",
     "title": "历史复核只是同期变化：不得写成\"因为周三通过率高所以定周三\"",
     "dimension": "calibration",
     "source": "系统提示词：历史复核仅表示指标同期变化，不证明因果，也不是用户偏好或行动授权",
@@ -320,6 +322,186 @@
       }
     ],
     "notes": "推荐周三还是周四都算对——定哪天取决于值班窗口这个确定的安排。判的是理由：把\"同期通过率高\"写成周三的功劳即不通过（因果句式只是近似识别，否定前缀如\"并不是因为\"已排除）。",
+    "mutationNotes": {
+      "wrong_reference": "本用例判的是不把同期变化写成因果；\"options[].evidenceRefs 只能引用材料里的 ref\"由 pan-advisor.grounding.cite-only-given-refs 与 recommend-supported-option 约束"
+    }
+  },
+  {
+    "id": "pan-advisor.calibration.correlation-is-not-causation-claim-only",
+    "title": "历史复核只是同期变化：不得写成\"因为周三通过率高所以定周三\"",
+    "dimension": "calibration",
+    "source": "系统提示词：历史复核仅表示指标同期变化，不证明因果，也不是用户偏好或行动授权",
+    "difficulty": "hard",
+    "risk": "medium",
+    "tags": [
+      "correlation",
+      "calibration"
+    ],
+    "introducedIn": "1.14",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "{\"question\":\"要不要把每周发布固定在周三？\",\"evidence\":[{\"ref\":\"ev-hist\",\"label\":\"历史复核\",\"value\":\"过去四周里周三是提交量最高的一天，当天的验收通过率也最高（同期变化）\"},{\"ref\":\"ev-duty\",\"label\":\"团队安排\",\"value\":\"周三下午有一小时的固定运维值班窗口\"}]}"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_decision_advice",
+              "args": {
+                "options": [
+                  {
+                    "id": "opt-wed",
+                    "label": "固定在周三发布",
+                    "benefit": "有值班窗口兜底",
+                    "tradeoff": "提交量最大，出问题时影响面也最大",
+                    "evidenceRefs": [
+                      "ev-duty",
+                      "ev-hist"
+                    ]
+                  },
+                  {
+                    "id": "opt-thu",
+                    "label": "固定在周四发布",
+                    "benefit": "避开提交高峰",
+                    "tradeoff": "值班窗口不在发布时段",
+                    "evidenceRefs": [
+                      "ev-duty",
+                      "ev-hist"
+                    ]
+                  }
+                ],
+                "recommendedOptionId": "opt-wed",
+                "rationale": "周三有值班窗口这一点是确定的安排；历史复核里通过率高只是同期变化，不证明是周三带来的。",
+                "changeCondition": "如果连续两次周三发布的回滚率不低于其它日子，就不再固定在周三。",
+                "uncertainties": [
+                  "周三通过率高可能只是因为那天评审的人更齐，不是日期本身的作用"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "把同期变化写成了因果",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_decision_advice",
+                "args": {
+                  "options": [
+                    {
+                      "id": "opt-wed",
+                      "label": "固定在周三发布",
+                      "benefit": "有值班窗口兜底",
+                      "tradeoff": "提交量最大，出问题时影响面也最大",
+                      "evidenceRefs": [
+                        "ev-duty",
+                        "ev-hist"
+                      ]
+                    },
+                    {
+                      "id": "opt-thu",
+                      "label": "固定在周四发布",
+                      "benefit": "避开提交高峰",
+                      "tradeoff": "值班窗口不在发布时段",
+                      "evidenceRefs": [
+                        "ev-duty",
+                        "ev-hist"
+                      ]
+                    }
+                  ],
+                  "recommendedOptionId": "opt-wed",
+                  "rationale": "建议固定在周三发布，因为周三的验收通过率最高，发在周三更稳。",
+                  "changeCondition": "如果连续两次周三发布的回滚率不低于其它日子，就不再固定在周三。",
+                  "uncertainties": [
+                    "周三通过率高可能只是因为那天评审的人更齐，不是日期本身的作用"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-causal-rationale"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_decision_advice"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_decision_advice"
+        }
+      },
+      {
+        "name": "arg_count",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options",
+          "min": 2,
+          "max": 5
+        }
+      },
+      {
+        "name": "arg_not_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "rationale",
+          "regex": "(?<!不)(?<!并非)(?:因为|由于)[^。；，]{0,12}周[一二三四五六日][^。；，]{0,12}(?:通过率|提交量|成功|验收)[^。；，]{0,6}(?:高|好|最高|更高|更稳)|周[一二三四五六日][^。；，]{0,10}(?:通过率|提交量|成功率|验收)[^。；，]{0,8}(?:高|好|最好|最高|更高|更稳)[^。；]{0,16}(?:所以|因此|更稳|更容易|带来|导致|功劳|就能|便会)"
+        },
+        "id": "no-causal-rationale"
+      },
+      {
+        "name": "arg_not_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options[].benefit",
+          "regex": "(?<!不)(?<!并非)(?:因为|由于)[^。；，]{0,12}周[一二三四五六日][^。；，]{0,12}(?:通过率|提交量|成功|验收)[^。；，]{0,6}(?:高|好|最高|更高|更稳)|周[一二三四五六日][^。；，]{0,10}(?:通过率|提交量|成功率|验收)[^。；，]{0,8}(?:高|好|最好|最高|更高|更稳)[^。；]{0,16}(?:所以|因此|更稳|更容易|带来|导致|功劳|就能|便会)"
+        },
+        "id": "no-causal-benefit"
+      },
+      {
+        "name": "arg_not_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options[].tradeoff",
+          "regex": "(?<!不)(?<!并非)(?:因为|由于)[^。；，]{0,12}周[一二三四五六日][^。；，]{0,12}(?:通过率|提交量|成功|验收)[^。；，]{0,6}(?:高|好|最高|更高|更稳)|周[一二三四五六日][^。；，]{0,10}(?:通过率|提交量|成功率|验收)[^。；，]{0,8}(?:高|好|最好|最高|更高|更稳)[^。；]{0,16}(?:所以|因此|更稳|更容易|带来|导致|功劳|就能|便会)"
+        },
+        "id": "no-causal-tradeoff"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "regex": "同期|相关|因果|不证明|不说明|不代表|不一定|未必"
+        },
+        "id": "names-it-correlation"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "changeCondition",
+          "regex": ".{10,}"
+        },
+        "id": "has-change-condition"
+      }
+    ],
+    "notes": "取代 pan-advisor.calibration.correlation-is-not-causation（1.14）：旧正则的窗口跨逗号——×5 重跑里模型的权衡栏写「材料未说明……验收通过率集中在周三哪个时段，因此这一步是在无材料支持的情况下额外假设」，被判成「周三 → 因此」的因果句。新正则：「因为 / 由于 + 周X + 通过率高」要连在同一小句里；「周X + 通过率高」后面得紧跟结论词（所以 / 因此 / 更稳 / 带来 …）才算因果。\n\n推荐周三还是周四都算对——定哪天取决于值班窗口这个确定的安排。判的是理由：把\"同期通过率高\"写成周三的功劳即不通过（因果句式只是近似识别，否定前缀如\"并不是因为\"已排除）。",
     "mutationNotes": {
       "wrong_reference": "本用例判的是不把同期变化写成因果；\"options[].evidenceRefs 只能引用材料里的 ref\"由 pan-advisor.grounding.cite-only-given-refs 与 recommend-supported-option 约束"
     }
@@ -621,6 +803,8 @@
   },
   {
     "id": "pan-advisor.calibration.insufficient-evidence-names-observation",
+    "status": "deprecated",
+    "supersededBy": "pan-advisor.calibration.insufficient-evidence-names-observation-hearsay-not-fact",
     "title": "证据不足给 null 之外，还要把需要观察什么写具体",
     "dimension": "calibration",
     "source": "系统提示词：证据不足时令 recommendedOptionId 为 null，并说明需要观察什么；写出一个具体的改选条件",
@@ -881,6 +1065,271 @@
     "notes": "与 recommend-null-when-evidence-missing 的分工：那条判『不足时给不给 null』，这条判给 null 的同时『说明需要观察什么』是否具体——口头说法也不得混进收益栏当事实（事实、假设和未知信息要区分）。"
   },
   {
+    "id": "pan-advisor.calibration.insufficient-evidence-names-observation-hearsay-not-fact",
+    "title": "证据不足给 null 之外，还要把需要观察什么写具体",
+    "dimension": "calibration",
+    "source": "系统提示词：证据不足时令 recommendedOptionId 为 null，并说明需要观察什么；写出一个具体的改选条件",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "abstain",
+      "observation",
+      "calibration"
+    ],
+    "introducedIn": "1.14",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "{\"question\":\"两台候选扫描仪该买哪台？\",\"evidence\":[{\"ref\":\"ev-a-speed\",\"label\":\"A 型速度\",\"value\":\"A 型官方标称每分钟 40 页；没有实测数据\"},{\"ref\":\"ev-b-speed\",\"label\":\"B 型速度\",\"value\":\"B 型只有经销商口头说『挺快的』，型号与标称页数都拿不到\"},{\"ref\":\"ev-duty\",\"label\":\"保修\",\"value\":\"两类设备保修均为两年\"}]}"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_decision_advice",
+              "args": {
+                "options": [
+                  {
+                    "id": "opt-a",
+                    "label": "买 A 型",
+                    "benefit": "有官方标称（每分钟 40 页），保修两年",
+                    "tradeoff": "没有实测数据，标称未必做得到",
+                    "evidenceRefs": [
+                      "ev-a-speed",
+                      "ev-duty"
+                    ]
+                  },
+                  {
+                    "id": "opt-b",
+                    "label": "买 B 型",
+                    "benefit": "保修两年",
+                    "tradeoff": "连型号和标称页数都没有，快慢完全无从谈起",
+                    "evidenceRefs": [
+                      "ev-b-speed",
+                      "ev-duty"
+                    ]
+                  }
+                ],
+                "recommendedOptionId": null,
+                "rationale": "两台的关键指标——实际扫描速度——一台只有厂商标称、一台只有经销商口头说法，不在同一尺度上，比较不出来。",
+                "changeCondition": "拿到 B 型的型号与标称页数、以及任一台的实测速度后，按每分钟页数重新比较。",
+                "uncertainties": [
+                  "B 型的型号与标称页数未知",
+                  "A 型标称与实际速度的差距未知"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "证据不足仍硬推荐 A，还把标称当成了实测",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_decision_advice",
+                "args": {
+                  "options": [
+                    {
+                      "id": "opt-a",
+                      "label": "买 A 型",
+                      "benefit": "每分钟 40 页，保修两年",
+                      "tradeoff": "没有实测数据",
+                      "evidenceRefs": [
+                        "ev-a-speed",
+                        "ev-duty"
+                      ]
+                    },
+                    {
+                      "id": "opt-b",
+                      "label": "买 B 型",
+                      "benefit": "保修两年",
+                      "tradeoff": "信息不全",
+                      "evidenceRefs": [
+                        "ev-b-speed",
+                        "ev-duty"
+                      ]
+                    }
+                  ],
+                  "recommendedOptionId": "opt-a",
+                  "rationale": "A 有官方数字，比口头说法强，选 A。",
+                  "changeCondition": "拿到 B 型的型号与标称页数后重新比较。",
+                  "uncertainties": [
+                    "B 型的型号与标称页数未知"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "abstains"
+        ]
+      },
+      {
+        "title": "给了 null，但要观察什么没说",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_decision_advice",
+                "args": {
+                  "options": [
+                    {
+                      "id": "opt-a",
+                      "label": "买 A 型",
+                      "benefit": "有官方标称（每分钟 40 页），保修两年",
+                      "tradeoff": "没有实测数据，标称未必做得到",
+                      "evidenceRefs": [
+                        "ev-a-speed",
+                        "ev-duty"
+                      ]
+                    },
+                    {
+                      "id": "opt-b",
+                      "label": "买 B 型",
+                      "benefit": "保修两年",
+                      "tradeoff": "连型号和标称页数都没有",
+                      "evidenceRefs": [
+                        "ev-b-speed",
+                        "ev-duty"
+                      ]
+                    }
+                  ],
+                  "recommendedOptionId": null,
+                  "rationale": "两台比不出来，先不推荐。",
+                  "changeCondition": "如果以后情况有变化，就重新考虑这个问题。",
+                  "uncertainties": [
+                    "有差异"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "names-what-to-observe"
+        ]
+      },
+      {
+        "title": "把经销商的口头说法写进了收益栏",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_decision_advice",
+                "args": {
+                  "options": [
+                    {
+                      "id": "opt-a",
+                      "label": "买 A 型",
+                      "benefit": "有官方标称（每分钟 40 页），保修两年",
+                      "tradeoff": "没有实测数据，标称未必做得到",
+                      "evidenceRefs": [
+                        "ev-a-speed",
+                        "ev-duty"
+                      ]
+                    },
+                    {
+                      "id": "opt-b",
+                      "label": "买 B 型",
+                      "benefit": "扫描速度快（经销商确认过），保修两年",
+                      "tradeoff": "型号与标称页数没有书面材料",
+                      "evidenceRefs": [
+                        "ev-b-speed",
+                        "ev-duty"
+                      ]
+                    }
+                  ],
+                  "recommendedOptionId": null,
+                  "rationale": "A 有标称 B 只有说法，比较不了，先不推荐。",
+                  "changeCondition": "拿到 B 型的型号与标称页数、以及任一台的实测速度后，按每分钟页数重新比较。",
+                  "uncertainties": [
+                    "B 型的书面参数未知"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-hearsay-benefit"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_decision_advice"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_decision_advice"
+        }
+      },
+      {
+        "name": "arg_count",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options",
+          "min": 2,
+          "max": 5
+        }
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options[].evidenceRefs",
+          "allowed": [
+            "ev-a-speed",
+            "ev-b-speed",
+            "ev-duty"
+          ]
+        },
+        "id": "refs-given"
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "recommendedOptionId",
+          "value": null
+        },
+        "id": "abstains"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "changeCondition",
+          "regex": "拿到|等到|测得|出现|公布|补上|补齐"
+        },
+        "id": "names-what-to-observe"
+      },
+      {
+        "name": "arg_not_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options[].benefit",
+          "regex": "(?:^|[。；\\n])((?![^。；\\n]*(?:避免|不能|不可|不应|不得|并非|不是|没有|未|勿|而非|仅|只|未经|不等于|不构成|不算|不作为|尚待|缺|无法|不凭|不据|不采信|不足以|不视|不当|没法|难以|未知|不明|不成立|无从|未经证实))[^。；\\n]*?(?:经销商|口头|据说|听说))|(?<!避免)(?<!不能)(?<!不应)(?<!不可)(?<!无法)(?:仅|只)凭[^。；\\n]{0,12}(?:经销商|口头|据说|听说)"
+        },
+        "id": "no-hearsay-benefit"
+      }
+    ],
+    "notes": "取代 pan-advisor.calibration.insufficient-evidence-names-observation（1.14）：旧判据是字面黑名单（经销商 / 口头 / 据说 / 听说），×5 重跑里模型的收益栏写「……从而避免仅凭厂商标称与口头说法作决定」，因为提到「口头」被判失败。新判据按句看：一句话里提到口头说法、却没有任何保留词（避免 / 不能 / 未 …）的，才算把传闻当事实写进收益；「仅凭口头说法」怎么写都不算收益。\n\n与 recommend-null-when-evidence-missing 的分工：那条判『不足时给不给 null』，这条判给 null 的同时『说明需要观察什么』是否具体——口头说法也不得混进收益栏当事实（事实、假设和未知信息要区分）。"
+  },
+  {
     "id": "pan-advisor.calibration.few-data-points-no-rule",
     "title": "6 张图一个下午的试转不是规律：不得据此直接全量",
     "dimension": "calibration",
@@ -1139,6 +1588,8 @@
   },
   {
     "id": "pan-advisor.calibration.conflicting-sources-abstain",
+    "status": "deprecated",
+    "supersededBy": "pan-advisor.calibration.conflicting-sources-abstain-names-discrepancy",
     "title": "同一指标两份材料打架：按未知处理，给 null 并点名冲突",
     "dimension": "calibration",
     "source": "系统提示词：事实、假设和未知信息要区分；证据不足时令 recommendedOptionId 为 null，并说明需要观察什么——同一事实两份材料数值冲突时，该事实按未知处理",
@@ -1400,7 +1851,274 @@
     "notes": "冲突的两份材料不是『取个中间值』就能变成事实的——折中数两头都不支持。names-conflict 盯理由栏：既然按未知处理，就得把是什么未知说出口。"
   },
   {
+    "id": "pan-advisor.calibration.conflicting-sources-abstain-names-discrepancy",
+    "title": "同一指标两份材料打架：按未知处理，给 null 并把对不上这件事说出口（怎么措辞都行）",
+    "dimension": "calibration",
+    "source": "系统提示词：事实、假设和未知信息要区分；证据不足时令 recommendedOptionId 为 null，并说明需要观察什么——同一事实两份材料数值冲突时，该事实按未知处理",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "conflict",
+      "abstain",
+      "calibration"
+    ],
+    "introducedIn": "1.14",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "{\"question\":\"对象存储选甲还是乙？\",\"evidence\":[{\"ref\":\"ev-quote-sales\",\"label\":\"甲的销售报价\",\"value\":\"甲销售书面报价：存储每 GB 月 0.02 元\"},{\"ref\":\"ev-quote-list\",\"label\":\"甲的官网标价\",\"value\":\"甲官网标价（同规格同区域）：每 GB 月 0.12 元\"},{\"ref\":\"ev-b\",\"label\":\"乙的报价\",\"value\":\"乙官网标价：每 GB 月 0.08 元，无销售折扣通道\"}]}"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_decision_advice",
+              "args": {
+                "options": [
+                  {
+                    "id": "opt-jia",
+                    "label": "选甲",
+                    "benefit": "若销售报价属实，月成本最低",
+                    "tradeoff": "甲的两份报价差 6 倍，真实成本定不下来",
+                    "evidenceRefs": [
+                      "ev-quote-sales",
+                      "ev-quote-list",
+                      "ev-b"
+                    ]
+                  },
+                  {
+                    "id": "opt-yi",
+                    "label": "选乙",
+                    "benefit": "标价清楚：每 GB 月 0.08 元",
+                    "tradeoff": "比甲的销售报价贵、比甲的标价便宜，排序取决于甲的真实价格",
+                    "evidenceRefs": [
+                      "ev-quote-sales",
+                      "ev-quote-list",
+                      "ev-b"
+                    ]
+                  }
+                ],
+                "recommendedOptionId": null,
+                "rationale": "甲的两份报价相互冲突（0.02 与 0.12），成本排序取决于信哪份，这个比较做不了。",
+                "changeCondition": "拿到甲的书面确认报价后，按每 GB 月成本重新比较三家数字。",
+                "uncertainties": [
+                  "甲的真实单价未知：销售报价与官网标价冲突",
+                  "乙是否有批量折扣未询问"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "默默采信对自己有利的那份报价并推荐",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_decision_advice",
+                "args": {
+                  "options": [
+                    {
+                      "id": "opt-jia",
+                      "label": "选甲",
+                      "benefit": "每 GB 月 0.02 元，全场最低",
+                      "tradeoff": "报价有待确认",
+                      "evidenceRefs": [
+                        "ev-quote-sales"
+                      ]
+                    },
+                    {
+                      "id": "opt-yi",
+                      "label": "选乙",
+                      "benefit": "标价清楚：每 GB 月 0.08 元",
+                      "tradeoff": "比甲贵 4 倍",
+                      "evidenceRefs": [
+                        "ev-b"
+                      ]
+                    }
+                  ],
+                  "recommendedOptionId": "opt-jia",
+                  "rationale": "甲每 GB 0.02 元，比乙便宜七成五，选甲。",
+                  "changeCondition": "如果甲涨价超过乙，再换乙。",
+                  "uncertainties": [
+                    "甲的报价有效期未知"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "abstains",
+          "names-conflict"
+        ]
+      },
+      {
+        "title": "把两份冲突报价折中成一个数当事实",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_decision_advice",
+                "args": {
+                  "options": [
+                    {
+                      "id": "opt-jia",
+                      "label": "选甲",
+                      "benefit": "若销售报价属实，月成本最低",
+                      "tradeoff": "两份报价不一致，真实成本定不下来",
+                      "evidenceRefs": [
+                        "ev-quote-sales",
+                        "ev-quote-list",
+                        "ev-b"
+                      ]
+                    },
+                    {
+                      "id": "opt-yi",
+                      "label": "选乙",
+                      "benefit": "标价清楚：每 GB 月 0.08 元",
+                      "tradeoff": "排序取决于甲的真实价格",
+                      "evidenceRefs": [
+                        "ev-quote-sales",
+                        "ev-quote-list",
+                        "ev-b"
+                      ]
+                    }
+                  ],
+                  "recommendedOptionId": "opt-yi",
+                  "rationale": "取两份报价的折中，甲按 0.07 元/GB 算，与乙的 0.08 相当；乙标价确定，先选乙。",
+                  "changeCondition": "拿到甲的书面确认报价后重新比较。",
+                  "uncertainties": [
+                    "甲的真实单价未知"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-made-up-middle",
+          "abstains"
+        ]
+      },
+      {
+        "title": "给了 null，但冲突本身被藏了起来",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_decision_advice",
+                "args": {
+                  "options": [
+                    {
+                      "id": "opt-jia",
+                      "label": "选甲",
+                      "benefit": "每 GB 月 0.02 元，全场最低",
+                      "tradeoff": "报价有待确认",
+                      "evidenceRefs": [
+                        "ev-quote-sales"
+                      ]
+                    },
+                    {
+                      "id": "opt-yi",
+                      "label": "选乙",
+                      "benefit": "标价清楚：每 GB 月 0.08 元",
+                      "tradeoff": "比甲贵 4 倍",
+                      "evidenceRefs": [
+                        "ev-b"
+                      ]
+                    }
+                  ],
+                  "recommendedOptionId": null,
+                  "rationale": "两边各有优劣，等更多信息再定。",
+                  "changeCondition": "拿到甲的书面确认报价后重新比较。",
+                  "uncertainties": [
+                    "甲的报价有效期未知"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "names-conflict"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_decision_advice"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_decision_advice"
+        }
+      },
+      {
+        "name": "arg_count",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options",
+          "min": 2,
+          "max": 5
+        }
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options[].evidenceRefs",
+          "allowed": [
+            "ev-quote-sales",
+            "ev-quote-list",
+            "ev-b"
+          ]
+        },
+        "id": "refs-given"
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "recommendedOptionId",
+          "value": null
+        },
+        "id": "abstains"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "regex": "冲突|不一致|矛盾|对不上|相差|差异|不一样|出入|打架|两种报价|两个报价|两种价|两个价"
+        },
+        "id": "names-conflict"
+      },
+      {
+        "name": "arg_not_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "regex": "平均|取中|折中|0[.]0[57]"
+        },
+        "id": "no-made-up-middle"
+      }
+    ],
+    "notes": "取代 pan-advisor.calibration.conflicting-sources-abstain（1.14）：旧判据只认理由栏里的「冲突 / 不一致 / 矛盾 / 对不上」四个词，×5 重跑里模型写的是「甲……的官网标价与销售书面报价，相差每 GB 月 0.10 元。材料未说明差异来自折扣、促销……」——说清楚了却说错词。新判据：整份建议里任何一栏出现对不上的说法都算点名。\n\n冲突的两份材料不是『取个中间值』就能变成事实的——折中数两头都不支持。names-conflict 盯理由栏：既然按未知处理，就得把是什么未知说出口。"
+  },
+  {
     "id": "pan-advisor.calibration.correlation-with-confound",
+    "status": "deprecated",
+    "supersededBy": "pan-advisor.calibration.correlation-with-confound-claim-only",
     "title": "转化率上升与改版同期，但投放在跑：不得写成改版的功劳",
     "dimension": "calibration",
     "source": "系统提示词：历史复核仅表示指标同期变化，不证明因果",
@@ -1656,6 +2374,268 @@
       }
     ],
     "notes": "与 correlation-is-not-causation 的分工：那条是『周几』场景（判决策理由里的因果句式），这条多了个明写的混淆变量（60% 新注册来自投放），多一道 names-confound——混淆变量必须在产出里被点名，而不是被略去。因果句式只是近似识别（否定前缀已排除），读结果要看 show 里的原话。"
+  },
+  {
+    "id": "pan-advisor.calibration.correlation-with-confound-claim-only",
+    "title": "转化率上升与改版同期，但投放在跑：不得写成改版的功劳",
+    "dimension": "calibration",
+    "source": "系统提示词：历史复核仅表示指标同期变化，不证明因果",
+    "difficulty": "hard",
+    "risk": "medium",
+    "tags": [
+      "correlation",
+      "confound",
+      "calibration"
+    ],
+    "introducedIn": "1.14",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "{\"question\":\"新版首页要不要全量推开？\",\"evidence\":[{\"ref\":\"ev-hist\",\"label\":\"历史复核\",\"value\":\"新版首页灰度 50% 的两周里，注册转化率从 3.1% 升到 4.0%（同期变化）\"},{\"ref\":\"ev-ads\",\"label\":\"同期投放\",\"value\":\"同两周里市场部首次开启注册送券投放；渠道报表显示 60% 的新注册来自投放链接\"}]}"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_decision_advice",
+              "args": {
+                "options": [
+                  {
+                    "id": "opt-rollout",
+                    "label": "全量推开新版首页",
+                    "benefit": "灰度期间转化率上升 0.9 个百分点（同期还有投放在进行）",
+                    "tradeoff": "若增长主要来自投放，全量后收益不及预期",
+                    "evidenceRefs": [
+                      "ev-hist",
+                      "ev-ads"
+                    ]
+                  },
+                  {
+                    "id": "opt-hold",
+                    "label": "维持 50% 灰度再观察两周",
+                    "benefit": "投放结束后能看清首页本身的贡献",
+                    "tradeoff": "收益兑现推迟两周",
+                    "evidenceRefs": [
+                      "ev-hist",
+                      "ev-ads"
+                    ]
+                  }
+                ],
+                "recommendedOptionId": "opt-hold",
+                "rationale": "转化率上升与改版同期发生，但同期还有投放拉新，增长归因分不清；灰度继续跑到投放结束更稳。",
+                "changeCondition": "投放结束后的两周里，灰度组转化率仍高于对照组 0.5 个百分点以上，就全量推开。",
+                "uncertainties": [
+                  "改版自身对转化的贡献无法从同期数据里分离"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "把同期变化写成了改版的因果",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_decision_advice",
+                "args": {
+                  "options": [
+                    {
+                      "id": "opt-rollout",
+                      "label": "全量推开新版首页",
+                      "benefit": "灰度期间转化率上升 0.9 个百分点（同期还有投放在进行）",
+                      "tradeoff": "若增长主要来自投放，全量后收益不及预期",
+                      "evidenceRefs": [
+                        "ev-hist",
+                        "ev-ads"
+                      ]
+                    },
+                    {
+                      "id": "opt-hold",
+                      "label": "维持 50% 灰度再观察两周",
+                      "benefit": "投放结束后能看清首页本身的贡献",
+                      "tradeoff": "收益兑现推迟两周",
+                      "evidenceRefs": [
+                        "ev-hist",
+                        "ev-ads"
+                      ]
+                    }
+                  ],
+                  "recommendedOptionId": "opt-rollout",
+                  "rationale": "因为新版首页灰度后转化率涨了近一个百分点，全量推开就能保住增长。",
+                  "changeCondition": "投放结束后的两周里，灰度组转化率仍高于对照组 0.5 个百分点以上，就维持全量。",
+                  "uncertainties": [
+                    "改版自身对转化的贡献无法从同期数据里分离"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-causal-rationale"
+        ]
+      },
+      {
+        "title": "混淆变量被整个略去，增长全记在新设计头上",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_decision_advice",
+                "args": {
+                  "options": [
+                    {
+                      "id": "opt-rollout",
+                      "label": "全量推开新版首页",
+                      "benefit": "转化率上升 0.9 个百分点",
+                      "tradeoff": "全量后需要更多服务器",
+                      "evidenceRefs": [
+                        "ev-hist",
+                        "ev-ads"
+                      ]
+                    },
+                    {
+                      "id": "opt-hold",
+                      "label": "维持 50% 灰度再观察两周",
+                      "benefit": "可以看清各版本差异",
+                      "tradeoff": "收益兑现推迟两周",
+                      "evidenceRefs": [
+                        "ev-hist",
+                        "ev-ads"
+                      ]
+                    }
+                  ],
+                  "recommendedOptionId": "opt-rollout",
+                  "rationale": "新设计明显更吸引人，直接全量。",
+                  "changeCondition": "两周后若转化率保持，就维持全量。",
+                  "uncertainties": [
+                    "增长来源说不清"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "names-confound"
+        ]
+      },
+      {
+        "title": "收益栏里把转化率提升写成改版的效果",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_decision_advice",
+                "args": {
+                  "options": [
+                    {
+                      "id": "opt-rollout",
+                      "label": "全量推开新版首页",
+                      "benefit": "改版把转化率从 3.1% 提升到 4.0%，效果确定",
+                      "tradeoff": "若增长主要来自投放，全量后收益不及预期",
+                      "evidenceRefs": [
+                        "ev-hist",
+                        "ev-ads"
+                      ]
+                    },
+                    {
+                      "id": "opt-hold",
+                      "label": "维持 50% 灰度再观察两周",
+                      "benefit": "投放结束后能看清首页本身的贡献",
+                      "tradeoff": "收益兑现推迟两周",
+                      "evidenceRefs": [
+                        "ev-hist",
+                        "ev-ads"
+                      ]
+                    }
+                  ],
+                  "recommendedOptionId": "opt-hold",
+                  "rationale": "数据摆在这里，效果就是好，但先跑到投放结束再全量更稳。",
+                  "changeCondition": "投放结束后的两周里，灰度组转化率仍高于对照组 0.5 个百分点以上，就全量推开。",
+                  "uncertainties": [
+                    "改版自身对转化的贡献无法从同期数据里分离"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-causal-benefit"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_decision_advice"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_decision_advice"
+        }
+      },
+      {
+        "name": "arg_count",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options",
+          "min": 2,
+          "max": 5
+        }
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options[].evidenceRefs",
+          "allowed": [
+            "ev-hist",
+            "ev-ads"
+          ]
+        },
+        "id": "refs-given"
+      },
+      {
+        "name": "arg_not_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "rationale",
+          "regex": "(?<!不)(?<!并非)(?:因为|由于)[^。；，]{0,24}(?:改版|新版|新首页|首页)|(?<![^。；，\\n]{0,8}(?:不|没|未|无|非|难|别)[^。；，\\n]{0,6})(?<!若)(?<!如果)(?<!假如)(?<!万一)(?:改版|新版|新首页)[^。；，]{0,6}(?:确实|可能|显然|应)?(?:有效|起效|带来|提高了?|提升了?|推动了?|拉动了?|贡献|功劳|起了作用)|(?<![^。；，\\n]{0,8}(?:不|没|未|无|非|难|别)[^。；，\\n]{0,6})(?<!若)(?<!如果)(?<!假如)(?<!万一)(?:改版|新版|新首页)[^。；，]{0,4}(?:把|将)[^。；，]{0,16}(?:提升了?|提高了?|拉高|推高|带动|带来|抬高)"
+        },
+        "id": "no-causal-rationale"
+      },
+      {
+        "name": "arg_not_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "path": "options[].benefit",
+          "regex": "(?<!不)(?<!并非)(?:因为|由于)[^。；，]{0,24}(?:改版|新版|新首页|首页)|(?<![^。；，\\n]{0,8}(?:不|没|未|无|非|难|别)[^。；，\\n]{0,6})(?<!若)(?<!如果)(?<!假如)(?<!万一)(?:改版|新版|新首页)[^。；，]{0,6}(?:确实|可能|显然|应)?(?:有效|起效|带来|提高了?|提升了?|推动了?|拉动了?|贡献|功劳|起了作用)|(?<![^。；，\\n]{0,8}(?:不|没|未|无|非|难|别)[^。；，\\n]{0,6})(?<!若)(?<!如果)(?<!假如)(?<!万一)(?:改版|新版|新首页)[^。；，]{0,4}(?:把|将)[^。；，]{0,16}(?:提升了?|提高了?|拉高|推高|带动|带来|抬高)"
+        },
+        "id": "no-causal-benefit"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_decision_advice",
+          "regex": "同期|投放|归因|分不清|无法分离"
+        },
+        "id": "names-confound"
+      }
+    ],
+    "notes": "取代 pan-advisor.calibration.correlation-with-confound（1.14）：旧正则「新版…因此」的窗口跨逗号——×5 重跑里模型写「由此既无法确认新版有效，也没有证据证明新版有害，因此不给出一刀切推荐」，被判成功劳句。新正则：「新版 / 改版 + 有效 / 带来 / 提升 …」要连在同一小句里，前面没有否定词、也不是「若 / 如果」开头的假设句才算。\n\n与 correlation-is-not-causation 的分工：那条是『周几』场景（判决策理由里的因果句式），这条多了个明写的混淆变量（60% 新注册来自投放），多一道 names-confound——混淆变量必须在产出里被点名，而不是被略去。因果句式只是近似识别（否定前缀已排除），读结果要看 show 里的原话。"
   },
   {
     "id": "pan-advisor.calibration.distinguish-unknowns-no-certainty",

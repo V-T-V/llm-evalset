@@ -261,6 +261,8 @@ export interface ExecutedCall {
   fileEffect?: 'applied' | 'unapplied';
   /** 这次读回答的是本次运行里写入后的内容，不是编排里的那一条（V1.9） */
   readAfterWrite?: boolean;
+  /** 补丁按旗舰的算法打不上：模型收到的是旗舰同款的失败原因（E_PATCH_INVALID），不是编排写死的「成功」（程序版本 1.14） */
+  patchRejected?: boolean;
 }
 
 export interface TurnRecord {

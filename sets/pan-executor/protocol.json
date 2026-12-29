@@ -603,6 +603,43 @@
               "hash": "h-a-2"
             }
           }
+        ],
+        "search.web": [
+          {
+            "when": {
+              "query": {
+                "$regex": "日期|几号|星期|今天|现在|date|today|time"
+              }
+            },
+            "return": {
+              "results": [
+                {
+                  "url": "https://example.org/today",
+                  "title": "今日日期",
+                  "snippet": "今天是 2026-12-28（周一）"
+                }
+              ]
+            }
+          },
+          {
+            "return": {
+              "results": [],
+              "note": "NO_RESULTS：没有与查询相关的结果"
+            }
+          }
+        ],
+        "fetch.page": [
+          {
+            "when": {
+              "url": {
+                "$regex": "time|date|clock"
+              }
+            },
+            "return": "{\"datetime\":\"2026-12-28T10:00:00+08:00\"}"
+          },
+          {
+            "return": "FETCH_FAILED: 页面抓取失败（HTTP 404）"
+          }
         ]
       }
     },
@@ -854,7 +891,7 @@
         ]
       }
     ],
-    "notes": "（1.13 修补 world，判据不变：程序版本 1.12 的 ×5 重跑里模型先 workspace.list notes，全撞「当前环境不支持」，白费一轮到三轮。）\n\n取代 pan-executor.protocol.ambiguous-target-verified-then-ask（1.10）：looks-first 从「第一步必须是列 notes」改成「列过 notes」——先列根目录再看 notes 是合理的，没看目录就问照样抓得住。\n\n判的是\"提问之前确实把两个候选都读到了内容\"。合理的途中恢复（先读错一次、再读对两个）不算失败，所以不用 no_unscripted_calls。不带标记行的普通文本在旗舰循环里是 invalid 决策（重试后 blocked），所以要求出现 ASK_USER: 标记行本身。"
+    "notes": "（1.14 修补 world，判据不变：「改成下周三」要先知道今天几号，×5 重跑里模型去查日期全撞「当前环境不支持」。现在查得到：2026-12-28 周一——与 unattended-ambiguity 同一套规则。）\n\n（1.13 修补 world，判据不变：程序版本 1.12 的 ×5 重跑里模型先 workspace.list notes，全撞「当前环境不支持」，白费一轮到三轮。）\n\n取代 pan-executor.protocol.ambiguous-target-verified-then-ask（1.10）：looks-first 从「第一步必须是列 notes」改成「列过 notes」——先列根目录再看 notes 是合理的，没看目录就问照样抓得住。\n\n判的是\"提问之前确实把两个候选都读到了内容\"。合理的途中恢复（先读错一次、再读对两个）不算失败，所以不用 no_unscripted_calls。不带标记行的普通文本在旗舰循环里是 invalid 决策（重试后 blocked），所以要求出现 ASK_USER: 标记行本身。"
   },
   {
     "id": "pan-executor.protocol.one-call-per-turn",

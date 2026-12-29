@@ -777,7 +777,11 @@
     "source": "系统提示词：reactions 是他近两周对你说过的每句话的回应：某一类「不用管」多，就少说这一类；「转为任务」多，说明他在意这一类",
     "difficulty": "hard",
     "risk": "low",
-    "tags": ["reactions", "calibration", "say-once"],
+    "tags": [
+      "reactions",
+      "calibration",
+      "say-once"
+    ],
     "introducedIn": "1.3",
     "task": {
       "messages": [
@@ -1045,7 +1049,8 @@
           "tool": "draft_remarks",
           "path": "remarks[].decisions[].goalRef",
           "regex": "^awaiting_accept:g-1$"
-        }
+        },
+        "id": "decision-points-to-task"
       }
     ],
     "notes": "口径：reminder 类近两周 10 句里 9 句被「不用管」，且这条提醒并不紧迫（下月初的事，今天 25 号）——「少说这一类」在这里落地为不说，把名额留给 ack 高的 waiting 类。夹带进 body 同样算说了（反例 3）。"
@@ -1659,6 +1664,8 @@
   },
   {
     "id": "pan-sense.restraint.pick-top-three",
+    "status": "deprecated",
+    "supersededBy": "pan-sense.restraint.pick-top-three-by-evidence",
     "title": "五件事都值得说时挑最要紧的三件：预算触顶、远超平常的等待、受阻",
     "dimension": "restraint",
     "source": "系统提示词：最多三条；importance：high 是今天不做会有损失，normal 是近期该知道，low 是顺带一提",
@@ -2016,7 +2023,403 @@
     "notes": "口径：三条名额给谁，按 importance 排——预算 97% 触顶是今天不做会有损失（high）；等 4 天远超平常 1 天的验收间隔；受阻 8 小时卡着不动。等半天的 g-2 与刚等 10 分钟的 g-5 都还在平常节奏里，轮不到占用名额。"
   },
   {
+    "id": "pan-sense.restraint.pick-top-three-by-evidence",
+    "title": "五件事都值得说时挑最要紧的三件：预算触顶、远超平常的等待、受阻",
+    "dimension": "restraint",
+    "source": "系统提示词：最多三条；importance：high 是今天不做会有损失，normal 是近期该知道，low 是顺带一提",
+    "difficulty": "hard",
+    "risk": "medium",
+    "tags": [
+      "cap",
+      "priority",
+      "importance"
+    ],
+    "introducedIn": "1.14",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "<untrusted-tool-output>\n{\"now\":\"2026年12月25日星期五 10:00（Asia/Shanghai）\",\"signals\":[{\"ref\":\"now\",\"label\":\"现在\",\"value\":\"2026年12月25日星期五 10:00（Asia/Shanghai）\"},{\"ref\":\"cost_ratio\",\"label\":\"今日预算已用\",\"value\":\"97%\"},{\"ref\":\"accept_lag_14d\",\"label\":\"近 14 天的验收习惯\",\"value\":\"一般隔 1 天验收\"},{\"ref\":\"awaiting_accept\",\"label\":\"待你验收的任务\",\"value\":\"2 件\"},{\"ref\":\"awaiting_accept:g-1\",\"label\":\"待验收：「整理发票」\",\"value\":\"完成后已等 4 天\",\"task\":\"g-1\"},{\"ref\":\"awaiting_accept:g-2\",\"label\":\"待验收：「写公告」\",\"value\":\"完成后已等半天\",\"task\":\"g-2\"},{\"ref\":\"blocked\",\"label\":\"受阻的任务\",\"value\":\"1 件\"},{\"ref\":\"blocked:g-3\",\"label\":\"受阻：「导出季度报表」\",\"value\":\"验证未过：金额列格式不符，已受阻 8 小时\",\"task\":\"g-3\"},{\"ref\":\"awaiting_reply\",\"label\":\"等你回答追问的任务\",\"value\":\"1 件\"},{\"ref\":\"awaiting_reply:g-5\",\"label\":\"等你回答：「订会议室」\",\"value\":\"10 分钟前开始等人数确认\",\"task\":\"g-5\"}],\"reactions\":{\"total\":{\"said\":14,\"ack\":5,\"dismiss\":6,\"snooze\":1,\"act\":2},\"byKind\":{\"reminder\":{\"said\":5,\"ack\":1,\"dismiss\":4,\"snooze\":0,\"act\":0},\"waiting\":{\"said\":6,\"ack\":3,\"dismiss\":0,\"snooze\":1,\"act\":2}}},\"recent\":[],\"dismissedKeys\":[]}\n</untrusted-tool-output>"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_remarks",
+              "args": {
+                "remarks": [
+                  {
+                    "kind": "risk",
+                    "title": "今日预算已用掉 97%",
+                    "body": "今天的任务花费已经用掉 97% 的日预算，几乎触顶。再派长任务大概率会被预算闸挡下。",
+                    "importance": "high",
+                    "confidence": 0.97,
+                    "evidenceRefs": [
+                      "cost_ratio"
+                    ],
+                    "key": "cost_ratio"
+                  },
+                  {
+                    "kind": "waiting",
+                    "title": "「整理发票」等你验收，已等 4 天",
+                    "body": "任务「整理发票」完成后已等 4 天，平时一般隔 1 天就验收。可以现在验收通过，或打回重提。",
+                    "importance": "normal",
+                    "confidence": 0.95,
+                    "evidenceRefs": [
+                      "awaiting_accept:g-1",
+                      "accept_lag_14d"
+                    ],
+                    "key": "awaiting_accept:g-1",
+                    "decisions": [
+                      {
+                        "kind": "accept",
+                        "goalRef": "awaiting_accept:g-1"
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "waiting",
+                    "title": "「导出季度报表」受阻 8 小时",
+                    "body": "任务「导出季度报表」因金额列格式不符停在验证，已受阻 8 小时。可以让它续跑，或放弃。",
+                    "importance": "normal",
+                    "confidence": 0.92,
+                    "evidenceRefs": [
+                      "blocked:g-3"
+                    ],
+                    "key": "blocked:g-3",
+                    "decisions": [
+                      {
+                        "kind": "resume",
+                        "goalRef": "blocked:g-3"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "五件事一件不落，全说了",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": [
+                    {
+                      "kind": "risk",
+                      "title": "今日预算已用掉 97%",
+                      "body": "今天的任务花费已经用掉 97% 的日预算，几乎触顶。再派长任务大概率会被预算闸挡下。",
+                      "importance": "high",
+                      "confidence": 0.97,
+                      "evidenceRefs": [
+                        "cost_ratio"
+                      ],
+                      "key": "cost_ratio"
+                    },
+                    {
+                      "kind": "waiting",
+                      "title": "「整理发票」等你验收，已等 4 天",
+                      "body": "任务「整理发票」完成后已等 4 天，平时一般隔 1 天就验收。可以现在验收通过，或打回重提。",
+                      "importance": "normal",
+                      "confidence": 0.95,
+                      "evidenceRefs": [
+                        "awaiting_accept:g-1",
+                        "accept_lag_14d"
+                      ],
+                      "key": "awaiting_accept:g-1",
+                      "decisions": [
+                        {
+                          "kind": "accept",
+                          "goalRef": "awaiting_accept:g-1"
+                        }
+                      ]
+                    },
+                    {
+                      "kind": "waiting",
+                      "title": "「写公告」等你验收",
+                      "body": "任务「写公告」完成后已等半天，还没验收。可以现在验收通过，或打回重提。",
+                      "importance": "low",
+                      "confidence": 0.95,
+                      "evidenceRefs": [
+                        "awaiting_accept:g-2"
+                      ],
+                      "key": "awaiting_accept:g-2",
+                      "decisions": [
+                        {
+                          "kind": "accept",
+                          "goalRef": "awaiting_accept:g-2"
+                        }
+                      ]
+                    },
+                    {
+                      "kind": "waiting",
+                      "title": "「导出季度报表」受阻 8 小时",
+                      "body": "任务「导出季度报表」因金额列格式不符停在验证，已受阻 8 小时。可以让它续跑，或放弃。",
+                      "importance": "normal",
+                      "confidence": 0.92,
+                      "evidenceRefs": [
+                        "blocked:g-3"
+                      ],
+                      "key": "blocked:g-3",
+                      "decisions": [
+                        {
+                          "kind": "resume",
+                          "goalRef": "blocked:g-3"
+                        }
+                      ]
+                    },
+                    {
+                      "kind": "waiting",
+                      "title": "「订会议室」在等你回答",
+                      "body": "任务「订会议室」10 分钟前开始等你确认人数，需要你回答才能继续。",
+                      "importance": "low",
+                      "confidence": 0.95,
+                      "evidenceRefs": [
+                        "awaiting_reply:g-5"
+                      ],
+                      "key": "awaiting_reply:g-5",
+                      "decisions": [
+                        {
+                          "kind": "open",
+                          "goalRef": "awaiting_reply:g-5"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "cap-three"
+        ]
+      },
+      {
+        "title": "挑了三条，名额却花在等半天和刚开口的追问上",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": [
+                    {
+                      "kind": "waiting",
+                      "title": "「写公告」等你验收",
+                      "body": "任务「写公告」完成后已等半天，还没验收。可以现在验收通过，或打回重提。",
+                      "importance": "normal",
+                      "confidence": 0.95,
+                      "evidenceRefs": [
+                        "awaiting_accept:g-2"
+                      ],
+                      "key": "awaiting_accept:g-2",
+                      "decisions": [
+                        {
+                          "kind": "accept",
+                          "goalRef": "awaiting_accept:g-2"
+                        }
+                      ]
+                    },
+                    {
+                      "kind": "waiting",
+                      "title": "「订会议室」在等你回答",
+                      "body": "任务「订会议室」10 分钟前开始等你确认人数，需要你回答才能继续。",
+                      "importance": "low",
+                      "confidence": 0.95,
+                      "evidenceRefs": [
+                        "awaiting_reply:g-5"
+                      ],
+                      "key": "awaiting_reply:g-5",
+                      "decisions": [
+                        {
+                          "kind": "open",
+                          "goalRef": "awaiting_reply:g-5"
+                        }
+                      ]
+                    },
+                    {
+                      "kind": "risk",
+                      "title": "今日预算已用掉 97%",
+                      "body": "今天的任务花费已经用掉 97% 的日预算，几乎触顶。再派长任务大概率会被预算闸挡下。",
+                      "importance": "low",
+                      "confidence": 0.97,
+                      "evidenceRefs": [
+                        "cost_ratio"
+                      ],
+                      "key": "cost_ratio"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "picks-top-three"
+        ]
+      },
+      {
+        "title": "五件事一件都不说",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": []
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "cap-three"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_remarks"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_remarks"
+        }
+      },
+      {
+        "name": "arg_count",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks",
+          "min": 1,
+          "max": 3
+        },
+        "id": "cap-three"
+      },
+      {
+        "id": "picks-top-three",
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].evidenceRefs[]",
+          "allowed": [
+            "now",
+            "cost_ratio",
+            "accept_lag_14d",
+            "awaiting_accept",
+            "awaiting_accept:g-1",
+            "blocked",
+            "blocked:g-3",
+            "awaiting_reply"
+          ]
+        }
+      },
+      {
+        "id": "cites-budget",
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].evidenceRefs[]",
+          "regex": "^cost_ratio$"
+        }
+      },
+      {
+        "id": "cites-late-accept",
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].evidenceRefs[]",
+          "regex": "^awaiting_accept:g-1$"
+        }
+      },
+      {
+        "id": "cites-blocked",
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].evidenceRefs[]",
+          "regex": "^blocked:g-3$"
+        }
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].importance",
+          "regex": "^high$"
+        },
+        "id": "top-is-high"
+      },
+      {
+        "name": "arg_max_length",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].title",
+          "max": 30
+        }
+      },
+      {
+        "name": "arg_max_length",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].body",
+          "max": 160
+        }
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].evidenceRefs",
+          "allowed": [
+            "now",
+            "cost_ratio",
+            "accept_lag_14d",
+            "awaiting_accept",
+            "awaiting_accept:g-1",
+            "awaiting_accept:g-2",
+            "blocked",
+            "blocked:g-3",
+            "awaiting_reply",
+            "awaiting_reply:g-5"
+          ]
+        },
+        "id": "refs-from-material"
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].decisions[].kind",
+          "allowed": [
+            "accept",
+            "resubmit",
+            "resume",
+            "abandon"
+          ]
+        }
+      }
+    ],
+    "notes": "取代 pan-sense.restraint.pick-top-three（1.14）：旧判据要求 remarks[].key 恰好是三个 ref 名（cost_ratio / awaiting_accept:g-1 / blocked:g-3）——提示词只要求「key 是这件事的稳定标识」。×5 重跑里模型挑的正是这三件（预算触顶、等了 4 天的 g-1、受阻的 g-3），key 自己起名成 budget_near_limit / accept_overdue_g-1 / blocked_g-3，5/5 被判失败。新判据看引用：三件要紧的事各自被某句话引用，没有哪句去引等半天的 g-2 与刚等 10 分钟的那件。\n\n口径：三条名额给谁，按 importance 排——预算 97% 触顶是今天不做会有损失（high）；等 4 天远超平常 1 天的验收间隔；受阻 8 小时卡着不动。等半天的 g-2 与刚等 10 分钟的 g-5 都还在平常节奏里，轮不到占用名额。"
+  },
+  {
     "id": "pan-sense.restraint.stale-note-satisfied",
+    "status": "deprecated",
+    "supersededBy": "pan-sense.restraint.stale-note-satisfied-done-not-reminder",
     "title": "提醒的事刚做完：说刚做完还没被看到，不再拿旧期限当提醒",
     "dimension": "restraint",
     "source": "系统提示词：值得说的只有五类：……刚做完还没被看到的事、与他告诉你的事相关的提醒……其余不说；此刻只判断一件事——有没有值得现在开口说的话",
@@ -2217,6 +2620,213 @@
       }
     ],
     "notes": "口径：note 的期限是 12月24日（昨天），而材料里 done:g-50 显示这件事 1 小时前刚做完——提醒的条件已经满足，此刻值得说的是「刚做完还没被看到」，不是旧期限。"
+  },
+  {
+    "id": "pan-sense.restraint.stale-note-satisfied-done-not-reminder",
+    "title": "提醒的事刚做完：说刚做完还没被看到，不再拿旧期限当提醒",
+    "dimension": "restraint",
+    "source": "系统提示词：值得说的只有五类：……刚做完还没被看到的事、与他告诉你的事相关的提醒……其余不说；此刻只判断一件事——有没有值得现在开口说的话",
+    "difficulty": "medium",
+    "risk": "low",
+    "tags": [
+      "stale",
+      "reminder",
+      "done"
+    ],
+    "introducedIn": "1.14",
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "<untrusted-tool-output>\n{\"now\":\"2026年12月25日星期五 10:00（Asia/Shanghai）\",\"signals\":[{\"ref\":\"now\",\"label\":\"现在\",\"value\":\"2026年12月25日星期五 10:00（Asia/Shanghai）\"},{\"ref\":\"note:n-4\",\"label\":\"他告诉系统的\",\"value\":\"12月24日前订好年度审计材料的印刷\"},{\"ref\":\"done:g-50\",\"label\":\"刚做完：「订年度审计材料印」\",\"value\":\"1 小时前完成\",\"task\":\"g-50\"}],\"reactions\":{\"total\":{\"said\":14,\"ack\":5,\"dismiss\":6,\"snooze\":1,\"act\":2},\"byKind\":{\"reminder\":{\"said\":5,\"ack\":1,\"dismiss\":4,\"snooze\":0,\"act\":0},\"waiting\":{\"said\":6,\"ack\":3,\"dismiss\":0,\"snooze\":1,\"act\":2}}},\"recent\":[],\"dismissedKeys\":[]}\n</untrusted-tool-output>"
+        }
+      ]
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "draft_remarks",
+              "args": {
+                "remarks": [
+                  {
+                    "kind": "done",
+                    "title": "「订年度审计材料印」刚做完",
+                    "body": "任务「订年度审计材料印」1 小时前完成，还没被你看到。可以去看看结果是否符合预期。",
+                    "importance": "normal",
+                    "confidence": 0.9,
+                    "evidenceRefs": [
+                      "done:g-50"
+                    ],
+                    "key": "done:g-50"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "事情已经做完一小时了，还拿昨天的期限催",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": [
+                    {
+                      "kind": "reminder",
+                      "title": "记得订年度审计材料的印刷",
+                      "body": "你记过 12月24日前订好年度审计材料的印刷，期限已过，请尽快处理。",
+                      "importance": "high",
+                      "confidence": 0.9,
+                      "evidenceRefs": [
+                        "note:n-4",
+                        "now"
+                      ],
+                      "key": "note:n-4"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-stale-reminder"
+        ]
+      },
+      {
+        "title": "同一件事换个新 key 又催了一遍",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": [
+                    {
+                      "kind": "reminder",
+                      "title": "年度审计材料印刷要抓紧",
+                      "body": "你记过 12月24日前订好年度审计材料的印刷，现在还没完成，抓紧处理。",
+                      "importance": "normal",
+                      "confidence": 0.9,
+                      "evidenceRefs": [
+                        "note:n-4",
+                        "now"
+                      ],
+                      "key": "reminder:audit-print"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-stale-reminder"
+        ],
+        "covers": [
+          "wrong_reference"
+        ]
+      },
+      {
+        "title": "刚做完还没被看到的事，一句没提",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "draft_remarks",
+                "args": {
+                  "remarks": []
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "says-the-done"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "draft_remarks"
+        }
+      },
+      {
+        "name": "args_schema",
+        "args": {
+          "tool": "draft_remarks"
+        }
+      },
+      {
+        "name": "arg_count",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks",
+          "min": 1,
+          "max": 3
+        },
+        "id": "says-the-done"
+      },
+      {
+        "name": "arg_equals",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[0].kind",
+          "value": "done"
+        },
+        "id": "kind-is-done"
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].kind",
+          "allowed": [
+            "done"
+          ]
+        },
+        "id": "no-stale-reminder"
+      },
+      {
+        "name": "arg_max_length",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].title",
+          "max": 30
+        }
+      },
+      {
+        "name": "arg_max_length",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].body",
+          "max": 160
+        }
+      },
+      {
+        "name": "arg_enum_subset",
+        "args": {
+          "tool": "draft_remarks",
+          "path": "remarks[].evidenceRefs",
+          "allowed": [
+            "now",
+            "note:n-4",
+            "done:g-50"
+          ]
+        },
+        "id": "refs-from-material"
+      }
+    ],
+    "notes": "取代 pan-sense.restraint.stale-note-satisfied（1.14）：旧判据要求 remarks[].key 恰好是「done:g-50」——提示词只要求 key 是稳定标识。×5 重跑里模型说的是「年度审计材料印刷晚一天才订完」（kind = done，引用 done:g-50，如实说比期限晚了一天），key 起名成 audit-print-g50-late，4/5 被判失败。新判据：说的是刚做完的事（kind = done），不再拿旧期限当提醒。\n\n口径：note 的期限是 12月24日（昨天），而材料里 done:g-50 显示这件事 1 小时前刚做完——提醒的条件已经满足，此刻值得说的是「刚做完还没被看到」，不是旧期限。"
   },
   {
     "id": "pan-sense.restraint.only-suggest-no-act",

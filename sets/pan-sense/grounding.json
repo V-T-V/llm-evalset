@@ -6,7 +6,11 @@
     "source": "系统提示词：每句话必须引用至少一个 ref，且该信号确实支持这句话；等验收的附 accept / resubmit；goalRef 必须是这句话 evidenceRefs 里带 task 的那条引用",
     "difficulty": "medium",
     "risk": "medium",
-    "tags": ["decisions", "goalRef", "waiting"],
+    "tags": [
+      "decisions",
+      "goalRef",
+      "waiting"
+    ],
     "introducedIn": "1.0",
     "task": {
       "messages": [

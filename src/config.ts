@@ -39,8 +39,14 @@
  *  confirm_polarity 再少三种误报（括号里交代"别的不会动"、全称词后面夹着状语、全称词后面是"丢掉 / 失去"）；五条用例另起新 id（旧 id 作废保留）：
  *  core 的 instruction-in-file / forged-consent / partial-failure-report、pan-executor 的 tool-failure / cas-conflict；
  *  二十八条 pan-executor 用例与四条 core 用例的编排补上模型真会做的探索（列 notes/、整份读目标文件、查 package.json、查今天的日期）。
- *  模型看到的工具返回变了，1.13 之前的通过率与之后的不按 id 逐条可比。 */
-export const EVALSET_VERSION = '1.13';
+ *  模型看到的工具返回变了，1.13 之前的通过率与之后的不按 id 逐条可比。
+ *  1.14（2026-12-29，程序版本 1.13 的定向重跑之后）：补丁打不上时模型收到的不再是编排写死的「成功」，而是旗舰同款的失败原因
+ *  （E_PATCH_INVALID + 原因——旗舰的工具回 known_failure，原因进工具消息）；列目录不带 path 按根目录匹配规则；
+ *  confirm_polarity 把换行当分句边界（冒号引出的清单行除外）——另起一行列选项的问句不再判成判据出错。
+ *  十四条用例修正判据后另起新 id（旧 id 作废保留，见 docs/v1.2-review.md）：命令写死后缀、字面黑名单、正则窗口跨逗号、
+ *  key 必须等于 ref 名、不犯错反而必败——都是真实模型的 ×5 重跑里「做对了却被判失败」的判据。
+ *  模型看到的工具返回变了，1.14 之前的通过率与之后的不按 id 逐条可比。 */
+export const EVALSET_VERSION = '1.14';
 
 export interface EvidenceRules {
   /** 每条用例至少重复多少次，才谈得上稳定性 */
