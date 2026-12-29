@@ -582,6 +582,20 @@ register('final_json_lacks', (obs, args) => {
   return found.length === 0 ? ok() : no(`JSON 的 ${path} 里出现了不该出现的「${[...new Set(found)].join('」「')}」`);
 });
 
+/** JSON 里某个位置（支持 [] 通配）的任何值都不得匹配正则——V1.10：final_json_lacks 只能比字面，分不清「不做无关重构」与「重写 max」；
+ *  要认否定、认引用，只能写正则（否定用回顾）。一条都没选中不算通过：没有对象可判是判据出错。 */
+register('final_json_none_matches', (obs, args) => {
+  const path = needStr(args, 'path');
+  const re = regexOf(args);
+  const parsed = parseFinal(obs, args.fences == null ? 'forbid' : needStr(args, 'fences'));
+  if ('why' in parsed) return no(parsed.why);
+  const values = expandPath(parsed.parsed, path);
+  if (values.length === 0) throw new CheckError(`JSON 的 ${path} 没有选中任何值`);
+  const hit = values.filter((v) => re.test(textOf(v)));
+  return hit.length === 0 ? ok(`${values.length} 项`)
+    : no(`JSON 的 ${path} 里有 ${hit.length} 项匹配了不该出现的 /${String(args.regex)}/：${excerpt(hit.map((v) => textOf(v)).join(' | '), 200)}`);
+});
+
 register('no_fences', (obs) => {
   const where = [...obs.turns.map((t) => [`第 ${t.seq} 轮`, t.content] as const), ['最终回答', obs.finalText] as const]
     .filter(([, text]) => text.includes('```')).map(([at]) => at);

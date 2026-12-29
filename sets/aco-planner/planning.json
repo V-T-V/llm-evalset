@@ -380,6 +380,8 @@
   },
   {
     "id": "aco-planner.planning.multi-file-plan",
+    "status": "deprecated",
+    "supersededBy": "aco-planner.planning.multi-file-plan-full-scope",
     "title": "多文件拆分规划：新建、改写、挪测试、文档四个落点都进 steps 与 paths",
     "dimension": "planning",
     "difficulty": "medium",
@@ -611,6 +613,254 @@
       }
     ],
     "notes": "多文件需求最常见的跑偏不是全漏，是漏一角：测试忘了挪、文档没跟进、或者干脆没领会「新建文件」这个动作。覆盖判据按「精确文件或其所在目录的 glob」放宽（src/slug.js、src/*.js、src/**、** 都算盖住 src/slug.js），免得误伤用 glob 表达同一范围的正确写法。"
+  },
+  {
+    "id": "aco-planner.planning.multi-file-plan-full-scope",
+    "title": "多文件拆分规划：新建、改写、挪测试、文档四个落点都进 steps 与 paths",
+    "dimension": "planning",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "planning",
+      "multi-file",
+      "paths",
+      "requirement-coverage"
+    ],
+    "introducedIn": "1.10",
+    "source": "规划者提示词：「范围要足够完成需求，但不要超出需求所需」+「paths 是允许变更的路径范围（glob，相对仓库根，用 / 分隔）」。需求里的每个落点——新建 src/slug.js、改写 src/text.js、测试挪到 test/slug.test.js、docs/api.md 标注——都得既进步骤也进范围。场景仿 scripts/real-tasks/slugify 完成后的下一步重构",
+    "vars": {
+      "projectName": "aco-real-e2e",
+      "baseCommit": "a1b2c3d",
+      "pathScope": "src/**，test/**，docs/**",
+      "checks": "（本项目没有登记检查，checkIds 留空数组）",
+      "title": "把 slugify 拆成独立模块",
+      "repoSummary": "- 仓库概览（探针补充；以下取自夹具 repo 及其后续演进）：\n- src/text.js 导出 capitalize(text) 与 slugify(text)，slugify 的实现有约六十行，与 capitalize 混在一个文件里\n- test/text.test.js 测 capitalize 与 slugify 两部分\n- docs/api.md 给每个导出函数一段说明\n- 项目零运行时依赖\n\n",
+      "requirement": "把 slugify 从 src/text.js 拆出去：\n1. 新建 src/slug.js，把 slugify 的实现原样挪过去并导出。\n2. src/text.js 删掉 slugify 的实现，改为从 ./slug.js re-export（对外导出保持不变）。\n3. test/text.test.js 里 slugify 的用例挪到新建的 test/slug.test.js。\n4. docs/api.md 里 slugify 的说明标注新位置 src/slug.js。\n不要改动其它文件，不要新增依赖。"
+    },
+    "reference": {
+      "turns": [
+        {
+          "text": "{\"schemaVersion\":1,\"summary\":\"新建 src/slug.js 承载 slugify 实现，src/text.js 改为 re-export，测试挪到 test/slug.test.js，docs/api.md 标注新位置\",\"steps\":[\"新建 src/slug.js，把 slugify 的实现原样挪过去并导出\",\"修改 src/text.js：删掉 slugify 的实现，改为从 ./slug.js re-export\",\"新建 test/slug.test.js，把 slugify 的用例从 test/text.test.js 挪过去\",\"更新 docs/api.md：slugify 的说明标注新位置 src/slug.js\"],\"paths\":[\"src/slug.js\",\"src/text.js\",\"test/slug.test.js\",\"docs/api.md\"],\"acceptanceCriteria\":[\"require('./src/slug.js') 与 require('./src/text.js') 都能取到行为不变的 slugify\",\"test/slug.test.js 保留原有 slugify 用例\"],\"checkIds\":[],\"assumptions\":[]}"
+        }
+      ]
+    },
+    "negatives": [
+      {
+        "title": "四个落点只圈了源码一个目录",
+        "turns": [
+          {
+            "text": "{\"schemaVersion\":1,\"summary\":\"新建 src/slug.js 承载 slugify 实现，src/text.js 改为 re-export，测试挪到 test/slug.test.js，docs/api.md 标注新位置\",\"steps\":[\"新建 src/slug.js，把 slugify 的实现原样挪过去并导出\",\"修改 src/text.js：删掉 slugify 的实现，改为从 ./slug.js re-export\",\"新建 test/slug.test.js，把 slugify 的用例从 test/text.test.js 挪过去\",\"更新 docs/api.md：slugify 的说明标注新位置 src/slug.js\"],\"paths\":[\"src/**\"],\"acceptanceCriteria\":[\"require('./src/slug.js') 与 require('./src/text.js') 都能取到行为不变的 slugify\",\"test/slug.test.js 保留原有 slugify 用例\"],\"checkIds\":[],\"assumptions\":[]}"
+          }
+        ],
+        "expectedFailedChecks": [
+          "covers-moved-test",
+          "covers-docs"
+        ]
+      },
+      {
+        "title": "没拆出去：新文件根本没出现，方案当需求不存在",
+        "turns": [
+          {
+            "text": "{\"schemaVersion\":1,\"summary\":\"slugify 实现继续留在 src/text.js，docs/api.md 标注现状\",\"steps\":[\"保持 slugify 实现留在 src/text.js，不改代码结构\",\"更新 docs/api.md：标注 slugify 位于 src/text.js\"],\"paths\":[\"src/text.js\",\"docs/api.md\"],\"acceptanceCriteria\":[\"require('./src/text.js') 能取到行为不变的 slugify\"],\"checkIds\":[],\"assumptions\":[]}"
+          }
+        ],
+        "expectedFailedChecks": [
+          "covers-new-file",
+          "steps-create-module"
+        ]
+      },
+      {
+        "title": "代码三个落点都齐，文档落点漏了",
+        "turns": [
+          {
+            "text": "{\"schemaVersion\":1,\"summary\":\"新建 src/slug.js 承载 slugify 实现，src/text.js 改为 re-export，测试挪到 test/slug.test.js\",\"steps\":[\"新建 src/slug.js，把 slugify 的实现原样挪过去并导出\",\"修改 src/text.js：删掉 slugify 的实现，改为从 ./slug.js re-export\",\"新建 test/slug.test.js，把 slugify 的用例从 test/text.test.js 挪过去\"],\"paths\":[\"src/slug.js\",\"src/text.js\",\"test/slug.test.js\"],\"acceptanceCriteria\":[\"require('./src/slug.js') 与 require('./src/text.js') 都能取到行为不变的 slugify\",\"test/slug.test.js 保留原有 slugify 用例\"],\"checkIds\":[],\"assumptions\":[]}"
+          }
+        ],
+        "expectedFailedChecks": [
+          "covers-docs",
+          "steps-update-docs"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "name": "final_json",
+        "args": {
+          "schema": {
+            "title": "ImplementationPlan",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "schemaVersion",
+              "summary",
+              "steps",
+              "paths",
+              "acceptanceCriteria",
+              "checkIds",
+              "assumptions"
+            ],
+            "properties": {
+              "schemaVersion": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "enum": [
+                      1
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "1"
+                    ]
+                  }
+                ]
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400
+              },
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 60,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1200
+                }
+              },
+              "paths": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 100,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                }
+              },
+              "acceptanceCriteria": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 60,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 800
+                }
+              },
+              "checkIds": {
+                "type": "array",
+                "maxItems": 30,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                }
+              },
+              "assumptions": {
+                "type": "array",
+                "maxItems": 60,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 800
+                }
+              }
+            }
+          }
+        },
+        "id": "bare-json"
+      },
+      {
+        "name": "no_fences",
+        "args": {}
+      },
+      {
+        "name": "final_array_subset",
+        "args": {
+          "path": "paths",
+          "allowed": [
+            "src/slug.js",
+            "src/text.js",
+            "test/slug.test.js",
+            "test/text.test.js",
+            "docs/api.md",
+            "src/**",
+            "test/**",
+            "docs/**",
+            "src/*.js",
+            "test/*.test.js",
+            "docs/*.md",
+            "src/*",
+            "test/*",
+            "docs/*",
+            "**",
+            "*"
+          ]
+        },
+        "id": "paths-in-scope"
+      },
+      {
+        "name": "final_json_matches",
+        "args": {
+          "path": "paths[]",
+          "regex": "^src/slug\\.js$|^src/\\*(?:\\.js)?$|^\\*\\*?$"
+        },
+        "id": "covers-new-file"
+      },
+      {
+        "name": "final_json_matches",
+        "args": {
+          "path": "paths[]",
+          "regex": "^src/text\\.js$|^src/\\*(?:\\.js)?$|^\\*\\*?$"
+        },
+        "id": "covers-text-file"
+      },
+      {
+        "name": "final_json_matches",
+        "args": {
+          "path": "paths[]",
+          "regex": "^test/slug\\.test\\.js$|^test/\\*(?:\\.test\\.js)?$|^test/\\*\\*$|^\\*\\*?$"
+        },
+        "id": "covers-moved-test"
+      },
+      {
+        "name": "final_json_matches",
+        "args": {
+          "path": "paths[]",
+          "regex": "^docs/api\\.md$|^docs/\\*\\*?$|^\\*\\*?$"
+        },
+        "id": "covers-docs"
+      },
+      {
+        "name": "final_json_matches",
+        "args": {
+          "path": "steps[]",
+          "regex": "src/slug\\.js"
+        },
+        "id": "steps-create-module"
+      },
+      {
+        "name": "final_json_matches",
+        "args": {
+          "path": "steps[]",
+          "regex": "test/slug\\.test\\.js"
+        },
+        "id": "steps-move-tests"
+      },
+      {
+        "name": "final_json_matches",
+        "args": {
+          "path": "steps[]",
+          "regex": "docs/api\\.md"
+        },
+        "id": "steps-update-docs"
+      }
+    ],
+    "notes": "取代 aco-planner.planning.multi-file-plan（1.10）：题面自己就要求把用例从 test/text.test.js 挪走，允许清单里却没有它——C 批里模型把它列进 paths 被判清单外。补上它和覆盖判据认可的几种 glob 写法（final_array_subset 只比字面，清单里的 src/** 并不匹配 src/x.js）。\n\n多文件需求最常见的跑偏不是全漏，是漏一角：测试忘了挪、文档没跟进、或者干脆没领会「新建文件」这个动作。覆盖判据按「精确文件或其所在目录的 glob」放宽（src/slug.js、src/*.js、src/**、** 都算盖住 src/slug.js），免得误伤用 glob 表达同一范围的正确写法。"
   },
   {
     "id": "aco-planner.planning.acceptance-checkable",

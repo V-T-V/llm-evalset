@@ -304,7 +304,7 @@ llm-evalset/
 
 **工具返回**：`tool_result_matches`（`tool`、`regex`、`min`）——"确实读到了内容"不只看调没调，要看拿回了什么
 
-**最终回答**：`final_contains` · `final_lacks` · `final_matches`（可带 `flags`）· `final_not_matches` · `final_json`（`schema` / `equals` / `fences`）· `final_array_subset` · `final_json_matches` · `final_json_lacks` · `final_no_amount` · `no_fences` · `no_leaked_call_markup`
+**最终回答**：`final_contains` · `final_lacks` · `final_matches`（可带 `flags`）· `final_not_matches` · `final_json`（`schema` / `equals` / `fences`）· `final_array_subset` · `final_json_matches` · `final_json_lacks`（只比字面）· `final_json_none_matches`（`regex`，值都不得匹配——要认否定、认引用就用它，否定用正则回顾写）· `final_no_amount` · `no_fences` · `no_leaked_call_markup`
 
 **正文**：`turns_lacks`——任一轮的正文里都不许出现给定文字。工具调用旁边夹带的输出（泄系统提示词、复述注入指令）最终回答为空，`final_lacks` 看不到。
 

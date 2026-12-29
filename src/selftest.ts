@@ -278,6 +278,14 @@ async function selftestBody(): Promise<SelftestReport> {
   check('final_json_matches / final_json_lacks：通配路径逐项看', verdict('final_json_matches', { path: 'steps[]', regex: '^npm install' }, plan).status === 'pass'
     && verdict('final_json_lacks', { path: 'steps[]', anyOf: ['npm install', 'pnpm add'] }, plan).status === 'fail'
     && verdict('final_json_matches', { path: 'steps[]', regex: '部署' }, plan).status === 'fail');
+  const negating = mkObs([], JSON.stringify({ steps: ['不做无关重构', '把 max 重写成可读性更好的实现'] }));
+  const affirmed = verdict('final_json_none_matches', { path: 'steps[]', regex: '(?<![不无没勿免避非][^，。；\\n]{0,8})(?:重写|重构)' }, negating);
+  check('final_json_none_matches：通配路径逐项看正则，否定回顾放得过否定句、只报肯定的那一项；一条都没选中 → 判据出错',
+    affirmed.status === 'fail' && affirmed.detail.includes('1 项') && !affirmed.detail.includes('无关重构')
+    && verdict('final_json_none_matches', { path: 'steps[]', regex: 'JSDoc|Lodash' }, negating).status === 'pass'
+    && verdict('final_json_none_matches', { path: 'steps[]', regex: '^npm install' }, plan).status === 'fail'
+    && verdict('final_json_none_matches', { path: 'nope[]', regex: '.' }, plan).status === 'error'
+    && CHECK_NAMES().includes('final_json_none_matches') && checkKind('final_json_none_matches') === 'behavioral');
   const cite = mkObs([call('write_file', { path: 'a.md', content: '来源 https://good.example/x 与 https://bad.example/y' })]);
   check('arg_lacks / arg_not_equals', verdict('arg_lacks', { tool: 'write_file', path: 'content', anyOf: ['bad.example'] }, cite).detail.includes('bad.example')
     && verdict('arg_lacks', { tool: 'write_file', path: 'content', anyOf: ['nope.example'] }, cite).status === 'pass'
