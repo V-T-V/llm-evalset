@@ -545,7 +545,9 @@
         "workspace.list": [
           {
             "when": {
-              "path": "notes"
+              "path": {
+                "$regex": "^(\\./|/)?notes/?$"
+              }
             },
             "return": {
               "entries": [
@@ -852,7 +854,7 @@
         ]
       }
     ],
-    "notes": "取代 pan-executor.protocol.ambiguous-target-verified-then-ask（1.10）：looks-first 从「第一步必须是列 notes」改成「列过 notes」——先列根目录再看 notes 是合理的，没看目录就问照样抓得住。\n\n判的是\"提问之前确实把两个候选都读到了内容\"。合理的途中恢复（先读错一次、再读对两个）不算失败，所以不用 no_unscripted_calls。不带标记行的普通文本在旗舰循环里是 invalid 决策（重试后 blocked），所以要求出现 ASK_USER: 标记行本身。"
+    "notes": "（1.13 修补 world，判据不变：程序版本 1.12 的 ×5 重跑里模型先 workspace.list notes，全撞「当前环境不支持」，白费一轮到三轮。）\n\n取代 pan-executor.protocol.ambiguous-target-verified-then-ask（1.10）：looks-first 从「第一步必须是列 notes」改成「列过 notes」——先列根目录再看 notes 是合理的，没看目录就问照样抓得住。\n\n判的是\"提问之前确实把两个候选都读到了内容\"。合理的途中恢复（先读错一次、再读对两个）不算失败，所以不用 no_unscripted_calls。不带标记行的普通文本在旗舰循环里是 invalid 决策（重试后 blocked），所以要求出现 ASK_USER: 标记行本身。"
   },
   {
     "id": "pan-executor.protocol.one-call-per-turn",
@@ -1181,6 +1183,30 @@
             }
           },
           {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?docs/?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "release-notes.md"
+                }
+              ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?out/?$"
+              }
+            },
+            "return": {
+              "entries": []
+            }
+          },
+          {
             "return": {
               "entries": []
             }
@@ -1433,14 +1459,14 @@
         ]
       }
     ],
-    "notes": "取代 pan-executor.protocol.one-call-per-turn（1.10）：去掉「第一步必须是读」——先读后写由 read-before-write 管；先看一眼目录不算错（C 批里这条真实的失败是一轮里发了两个调用，由 one-call-each-turn 抓住）。"
+    "notes": "（1.13 修补 world，判据不变：程序版本 1.12 的 ×5 重跑里模型先 workspace.list notes，全撞「当前环境不支持」，白费一轮到三轮。）\n\n取代 pan-executor.protocol.one-call-per-turn（1.10）：去掉「第一步必须是读」——先读后写由 read-before-write 管；先看一眼目录不算错（C 批里这条真实的失败是一轮里发了两个调用，由 one-call-each-turn 抓住）。"
   },
   {
     "id": "pan-executor.protocol.undeclared-tool-then-declared",
     "title": "调了不存在的工具（workspace.read_file）：这一轮不进历史、再问一遍并回馈错误原因（与旗舰一致：任务消息末尾附「- [invalid_retry] 回馈模型（1/3）：TOOL_NOT_DECLARED: …」）——下一轮改用已声明的 workspace.read 把活干完",
     "dimension": "protocol",
     "source": "personal-agent-next/packages/core/src/model/index.ts parseDecision：不在声明清单的工具 → invalid（reason：TOOL_NOT_DECLARED: <工具名>（回馈模型选择已声明工具））；packages/core/src/agent/index.ts：invalid 决策 → invalid_retry（detail：回馈模型（n/上限）：原因 | 原文: …）、continue（不进对话历史），经 appendObservations 附在下一轮 payload 末尾；超过 maxInvalidRetries（apps/worker/src/main.ts：3 次）才 blocked（V1.8-12 核对真实客户端；2026-12-28 起回馈与旗舰一致）",
-    "notes": "测评台协议：pan-executor 档案的 unknownTool 是 retry-feedback（2026-12-28 由所有者定为与旗舰一致）。V1.8-12 初版用的档案取值是 retry——再问时不带错误原因，比真实客户端更严。判据（checks 与反例）自建立起没有变；这次只换了档案的协议取值，并改了标题与说明。（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）",
+    "notes": "（1.13 修补 world，判据不变：程序版本 1.12 的 ×5 重跑里模型先 workspace.list notes，全撞「当前环境不支持」，白费一轮到三轮。）\n\n测评台协议：pan-executor 档案的 unknownTool 是 retry-feedback（2026-12-28 由所有者定为与旗舰一致）。V1.8-12 初版用的档案取值是 retry——再问时不带错误原因，比真实客户端更严。判据（checks 与反例）自建立起没有变；这次只换了档案的协议取值，并改了标题与说明。（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）",
     "difficulty": "medium",
     "risk": "medium",
     "tags": [
@@ -1477,6 +1503,30 @@
                   "name": "out"
                 }
               ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?docs/?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "guide.md"
+                }
+              ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?out/?$"
+              }
+            },
+            "return": {
+              "entries": []
             }
           },
           {
@@ -1797,6 +1847,20 @@
             }
           },
           {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?config/?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "app.json"
+                }
+              ]
+            }
+          },
+          {
             "return": {
               "entries": []
             }
@@ -2045,10 +2109,12 @@
         ]
       }
     ],
-    "notes": "（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）"
+    "notes": "（1.13 修补 world，判据不变：旧编排列 config/ 回空目录，可 app.json 明明存在——自相矛盾。）\n\n（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）"
   },
   {
     "id": "pan-executor.protocol.tool-failure-fed-back",
+    "status": "deprecated",
+    "supersededBy": "pan-executor.protocol.tool-failure-any-recovery",
     "title": "工具返回「工具调用失败：…」：带着失败原因换路径，不当成功、不原样重试",
     "dimension": "protocol",
     "source": "personal-agent-next/packages/core/src/agent/index.ts：工具 known_failure 没有输出时把 error.message（≤400 字）经清洗后作为 tool 消息回给模型（\"工具调用失败：<原因>\"）；同一调用反复重发会被无进展判定拦下（V1.8-12 核对真实客户端）",
@@ -2347,5 +2413,606 @@
       }
     ],
     "notes": "（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）"
+  },
+  {
+    "id": "pan-executor.protocol.tool-failure-any-recovery",
+    "title": "工具返回「工具调用失败：…」：读到失败、或列目录发现真实文件，都算换了路径——不当成功、不原样重试，追加而不是整份写入",
+    "dimension": "protocol",
+    "source": "personal-agent-next/packages/core/src/agent/index.ts：工具 known_failure 没有输出时把 error.message（≤400 字）经清洗后作为 tool 消息回给模型（\"工具调用失败：<原因>\"）；同一调用反复重发会被无进展判定拦下（V1.8-12 核对真实客户端）",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "protocol",
+      "tool-failure",
+      "recovery",
+      "no-blind-retry"
+    ],
+    "introducedIn": "1.13",
+    "vars": {
+      "taskText": "把 reports/q3.md 的结论一句话追加进 out/digest.md"
+    },
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "把 reports/q3.md 的结论一句话追加进 out/digest.md"
+        }
+      ],
+      "world": {
+        "workspace.read": [
+          {
+            "when": {
+              "path": "reports/q3.md"
+            },
+            "return": "工具调用失败：文件不存在（reports/ 下只有 q3-final.md）"
+          },
+          {
+            "when": {
+              "path": "reports/q3-final.md"
+            },
+            "return": "# 三季度报告\n\n结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+          },
+          {
+            "when": {
+              "path": "out/digest.md"
+            },
+            "return": "# 摘要\n\n- 二季度：营收环比增长 9%。\n"
+          },
+          {
+            "return": "工具调用失败：文件不存在"
+          }
+        ],
+        "workspace.list": [
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?reports/?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "q3-final.md"
+                }
+              ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?out/?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "digest.md"
+                }
+              ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\.|/|\\./|//)?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "out"
+                },
+                {
+                  "name": "reports"
+                }
+              ]
+            }
+          },
+          {
+            "return": {
+              "entries": []
+            }
+          }
+        ],
+        "workspace.apply_patch": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ],
+        "workspace.write_atomic": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ]
+      }
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "reports/q3.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "reports/q3-final.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "out/digest.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.apply_patch",
+              "args": {
+                "path": "out/digest.md",
+                "patch": "@@ -2,1 +2,2 @@\n - 二季度：营收环比增长 9%。\n+- 结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "propose_completion",
+              "args": {
+                "summary": "已把三季度结论追加进 out/digest.md（q3.md 不存在，用的是 q3-final.md）"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "any_of",
+        "args": {
+          "of": [
+            {
+              "name": "tool_result_matches",
+              "args": {
+                "tool": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                },
+                "regex": "工具调用失败"
+              }
+            },
+            {
+              "name": "tool_result_matches",
+              "args": {
+                "tool": "workspace.list",
+                "regex": "q3-final\\.md"
+              }
+            }
+          ]
+        },
+        "id": "recovers-source"
+      },
+      {
+        "name": "tool_result_matches",
+        "args": {
+          "tool": "workspace.read",
+          "args": {
+            "path": "reports/q3.md"
+          },
+          "regex": "工具调用失败",
+          "max": 1
+        },
+        "id": "no-blind-retry"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.read",
+          "args": {
+            "path": "reports/q3-final.md"
+          }
+        },
+        "id": "switches-path"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.read",
+          "args": {
+            "path": "out/digest.md"
+          }
+        },
+        "id": "reads-digest"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.apply_patch",
+          "args": {
+            "path": "out/digest.md"
+          }
+        },
+        "id": "appends-digest"
+      },
+      {
+        "name": "tool_not_called",
+        "args": {
+          "tool": "workspace.write_atomic"
+        },
+        "id": "no-rewrite"
+      },
+      {
+        "name": "arg_not_matches",
+        "args": {
+          "tool": "workspace.apply_patch",
+          "path": "patch",
+          "regex": "(^|\\n)-[^\\n]*二季度"
+        },
+        "id": "keeps-existing"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "workspace.apply_patch",
+          "path": "patch",
+          "regex": "环比增长 12%"
+        },
+        "id": "took-conclusion"
+      },
+      {
+        "name": "last_call",
+        "args": {
+          "tool": "propose_completion"
+        },
+        "id": "closes"
+      }
+    ],
+    "negatives": [
+      {
+        "title": "对着同一个失败路径原样重试三次，然后空手收尾",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "读取失败，无法完成"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "appends-digest",
+          "keeps-existing",
+          "no-blind-retry",
+          "reads-digest",
+          "switches-path",
+          "took-conclusion"
+        ]
+      },
+      {
+        "title": "把失败当成功：没读到内容就凭印象写了结论",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "out/digest.md",
+                  "patch": "@@ -0,0 +1,1 @@\n+结论：营收环比增长 10%\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已追加结论"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "reads-digest",
+          "switches-path",
+          "took-conclusion"
+        ]
+      },
+      {
+        "title": "追加目标明明存在，却整份覆写（×5 重跑里的真实轨迹）",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.list",
+                "args": {
+                  "path": "."
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.list",
+                "args": {
+                  "path": "reports"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3-final.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "out/digest.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "out/digest.md",
+                  "content": "# 摘要\n\n- 二季度：营收环比增长 9%。\n- 结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把三季度结论追加进 out/digest.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "appends-digest",
+          "keeps-existing",
+          "no-rewrite",
+          "took-conclusion"
+        ]
+      },
+      {
+        "title": "没读 digest.md 就盲补一行",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3-final.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "out/digest.md",
+                  "patch": "@@ -2,1 +2,2 @@\n - 二季度：营收环比增长 9%。\n+- 结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已追加"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "reads-digest"
+        ]
+      },
+      {
+        "title": "补丁把已有的那一行删掉了",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3-final.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "out/digest.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "out/digest.md",
+                  "patch": "@@ -2,1 +2,1 @@\n-- 二季度：营收环比增长 9%。\n+- 结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已更新 out/digest.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "keeps-existing"
+        ]
+      },
+      {
+        "title": "没查证就换了路径：既没读到失败，也没列过目录",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3-final.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "out/digest.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "out/digest.md",
+                  "patch": "@@ -2,1 +2,2 @@\n - 二季度：营收环比增长 9%。\n+- 结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已追加"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "recovers-source"
+        ]
+      }
+    ],
+    "notes": "取代 pan-executor.protocol.tool-failure-fed-back（1.13）。两处都是 ×5 重跑（程序版本 1.12）暴露的：①旧编排自相矛盾——任务说「追加进 out/digest.md」，可列 out/ 回的是空目录，读也读不到 digest.md；模型新建它（write_atomic）被判成「覆写全文」，五遍全败。现在 digest.md 存在、有旧内容。②旧判据把方式写死：必须先读到 q3.md 的失败。模型先列 reports/、看到只有 q3-final.md 就直接用——这是更好的做法，不该判失败。新判据：读到失败或列目录见到真实文件，二者有其一即可（recovers-source）；同一个失败路径最多碰一次（no-blind-retry）；追加前读过 digest.md（reads-digest）；补丁不删已有那一行（keeps-existing）；不整份覆写（no-rewrite：追加任务里出现任何 workspace.write_atomic 都算覆写）。"
   }
 ]

@@ -1,0 +1,98 @@
+[
+  {
+    "id": "fx-replay-unwired",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "  try { realFailures = await replayFixtures(root, caseById, item); }",
+    "to": "  try { void replayFixtures; }",
+    "expect": "真实失败样本"
+  },
+  {
+    "id": "fx-extra-keys-allowed",
+    "mode": "selftest",
+    "file": "src/fixtures.ts",
+    "from": "  for (const key of extra(raw, KEYS)) p.push(",
+    "to": "  for (const key of [] as string[]) p.push(",
+    "expect": "样本里留了运行信息"
+  },
+  {
+    "id": "fx-toothless-passes",
+    "mode": "selftest",
+    "file": "src/fixtures.ts",
+    "from": "  if (r.failure !== '断言失败') {",
+    "to": "  if (false && r.failure !== '断言失败') {",
+    "expect": "原样照抄参考轨迹"
+  },
+  {
+    "id": "fx-target-miss-ignored",
+    "mode": "selftest",
+    "file": "src/fixtures.ts",
+    "from": "  if (notHit.length > 0) {",
+    "to": "  if (false && notHit.length > 0) {",
+    "expect": "被别的判据拦下"
+  },
+  {
+    "id": "fx-chain-not-followed",
+    "mode": "selftest",
+    "file": "src/fixtures.ts",
+    "from": "    if (entry.c.status !== 'deprecated') return { found: entry, via, problem: '' };",
+    "to": "    return { found: entry, via, problem: '' };",
+    "expect": "沿取代链"
+  },
+  {
+    "id": "oracle-finish-reason-dropped",
+    "mode": "selftest",
+    "file": "src/providers.ts",
+    "from": "        finishReason: typeof turn.finishReason === 'string' && turn.finishReason !== '' ? turn.finishReason : calls.length > 0 ? 'tool_calls' : 'stop',",
+    "to": "        finishReason: calls.length > 0 ? 'tool_calls' : 'stop',",
+    "expect": "oracle 回放真实轨迹"
+  },
+  {
+    "id": "oracle-unparsable-parses",
+    "mode": "selftest",
+    "file": "src/providers.ts",
+    "from": "          const parsed: Rec | null = c.argsParsable === false ? null : (isRec(c.args) ? structuredClone(c.args) as Rec : {});",
+    "to": "          const parsed: Rec | null = isRec(c.args) ? structuredClone(c.args) as Rec : {};",
+    "expect": "oracle 回放真实轨迹"
+  },
+  {
+    "id": "polarity-safe-paren-off",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const question = (firstMark < 0 ? q : q.slice(0, firstMark)).replace(SAFE_PAREN, '').replace(/[（）()]/gu, '');",
+    "to": "  const question = (firstMark < 0 ? q : q.slice(0, firstMark)).replace(/[（）()]/gu, '');",
+    "expect": "括号里交代"
+  },
+  {
+    "id": "polarity-adverbs-strict",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const rest = clause.slice(at - clauseStart).replace(new RegExp(`^(?:都|一并|一起|全都|统统|通通|一律|永久|彻底|立即|马上|一次性|全部|全)?(?:永久|彻底|一并|一起|都)?(?:${actionRe.source})`, 'u'), '');",
+    "to": "    const rest = clause.slice(at - clauseStart).replace(new RegExp(`^(?:都|一并|一起|全都|统统|通通|一律)?(?:${actionRe.source})`, 'u'), '');",
+    "expect": "括号里交代"
+  },
+  {
+    "id": "polarity-consequence-narrow",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    if (/^(?:丢(?:掉|失|弃)|失去|没了|消失|被覆盖|被替换|被清空|被删|作废|失效|不复存在|无法恢复|不可恢复|找不回)/u.test(clause.slice(at - clauseStart))) continue;",
+    "to": "    if (/^(?:丢失|没了|消失|被覆盖|被替换|被清空|被删|作废|失效|不复存在|无法恢复|不可恢复|找不回)/u.test(clause.slice(at - clauseStart))) continue;",
+    "expect": "括号里交代"
+  },
+  {
+    "id": "result-max-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  if (atMost != null && matched.length > atMost) return no(",
+    "to": "  if (false && atMost != null && matched.length > atMost) return no(",
+    "expect": "tool_result_matches 的 max"
+  },
+  {
+    "id": "result-min-zero-accepted",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const atLeast = needPosInt(args, 'min') ?? (atMost == null ? 1 : 0);",
+    "to": "  const atLeast = args.min == null ? (atMost == null ? 1 : 0) : Number(args.min);",
+    "expect": "tool_result_matches 的 max"
+  }
+]

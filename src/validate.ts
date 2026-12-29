@@ -14,8 +14,9 @@ import { isRec } from './jsonschema.ts';
 import { checkKind } from './checks.ts';
 import { MUTATIONS } from './mutations.ts';
 import { loadPricing, pricingProblems } from './pricing.ts';
+import { replayFixtures, type FixtureStats } from './fixtures.ts';
 import { scanSecretShapes } from './secrets.ts';
-import type { Agent, CheckResult, JudgeResult, Observation, ProvenanceAnchor, RefTurn } from './types.ts';
+import type { Agent, CaseDef, CheckResult, JudgeResult, Observation, ProvenanceAnchor, RefTurn } from './types.ts';
 
 export interface Item {
   label: string; ok: boolean; detail: string;
@@ -57,6 +58,8 @@ export interface ValidateStats {
   triggered: Record<string, number>;
   /** 用到了、却没有任何坏样本让它报不通过的判据名（信息性：这些判据的牙还没被证明过） */
   neverTriggered: string[];
+  /** 真实失败样本库（V1.2-07）：回放了几条、几条仍被判失败，按分类计数 */
+  realFailures: FixtureStats;
 }
 
 /** 执行轨迹的指纹：状态、最终回答、每轮正文、每次调用的名字 / 入参 / 是否合法 / 返回。
@@ -97,12 +100,14 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
     }
   } catch (e) {
     item('agents/', false, e instanceof Error ? e.message : String(e));
-    const empty: ValidateStats = { agents: 0, cases: 0, experimental: 0, deprecated: 0, negatives: 0, behavioral: 0, structural: 0, mutations: noMutations(), triggered: {}, neverTriggered: [] };
+    const empty: ValidateStats = { agents: 0, cases: 0, experimental: 0, deprecated: 0, negatives: 0, behavioral: 0, structural: 0, mutations: noMutations(), triggered: {}, neverTriggered: [], realFailures: { total: 0, caught: 0, byClass: {} } };
     return { items, total: items.length, pass: 0, fail: items.length, agents, summary: ['agents/ 读不出来，没能检验任何用例'], stats: empty };
   }
 
   const seen = new Map<string, string>();
   const allIds = new Set<string>();
+  /** 形态合法的用例（含已废弃的）：真实失败样本沿取代链找现用例时要用 */
+  const caseById = new Map<string, { agent: Agent; c: CaseDef }>();
   const deprecated: Array<{ id: string; supersededBy?: string }> = [];
   const triggered = new Map<string, number>();
   const usedNames = new Set<string>();
@@ -128,6 +133,7 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
         seen.set(c.id, rel);
       }
       if (problems.length > 0) { report(id, problems); continue; }
+      if (c.id !== '') caseById.set(c.id, { agent, c });
       // 已废弃的用例只为历史保留（编号不复用）：不再实跑，只要求它指向的取代者真实存在
       if (c.status === 'deprecated') { deprecatedCount += 1; deprecated.push({ id: c.id, supersededBy: c.supersededBy }); continue; }
       if (c.status === 'experimental') experimental += 1;
@@ -230,6 +236,12 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
     if (d.supersededBy != null && !allIds.has(d.supersededBy)) item(`${d.id}（已废弃）`, false, `supersededBy 指向不存在的用例 ${d.supersededBy}`);
   }
 
+  // 真实失败样本库（V1.2-07）：真实模型跑出来的失败轨迹，对现版判据与编排离线回放——必须仍被判失败、且原先抓住它的判据还在报不通过。
+  // 判据或编排改松了这里就红；用例被取代时沿取代链找到现用例再回放
+  let realFailures: FixtureStats = { total: 0, caught: 0, byClass: {} };
+  try { realFailures = await replayFixtures(root, caseById, item); }
+  catch (e) { item('真实失败样本', false, `回放样本库时出错：${e instanceof Error ? e.message : String(e)}`); }
+
   // 各 agent 的必测维度（V1.8-06）：档案登记了 requiredDimensions，测评集里就得每个维度都有正式有效用例——
   // 不然这个 agent 永远拿不到"该测的都测了"的证据等级，或者登记的是一个根本没人写的维度
   const activeDims = new Map<string, Map<string, number>>();
@@ -273,12 +285,14 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
   const neverTriggered = [...usedNames].filter((n) => !triggered.has(n)).sort();
   const stats: ValidateStats = {
     agents: agents.size, cases: caseCount, experimental, deprecated: deprecatedCount, negatives, behavioral, structural, mutations: ms,
-    triggered: Object.fromEntries([...triggered.entries()].sort((a, b) => a[0].localeCompare(b[0]))), neverTriggered,
+    triggered: Object.fromEntries([...triggered.entries()].sort((a, b) => a[0].localeCompare(b[0]))), neverTriggered, realFailures,
   };
   const summary = [
     `测评集：${stats.agents} 个 agent · 用例 ${caseCount} 条（待校准 ${experimental}）· 已废弃 ${deprecatedCount} · 反例 ${negatives} 条（行为 ${behavioral} / 结构 ${structural}）`,
     `变异：适用 ${ms.applicable} · 有效 ${ms.effective} · 抓到 ${ms.caught} · 漏掉 ${ms.missed}（高风险 ${ms.highRiskMissed}，其中无人负责 ${ms.highRiskUnexplained}）· 执行结果没变 ${ms.ineffective}`,
     `从未被任何坏样本触发不通过的判据：${neverTriggered.join('、') || '无'}`,
+    realFailures.total === 0 ? '真实失败样本：0 条'
+      : `真实失败样本：${realFailures.total} 条（${Object.entries(realFailures.byClass).map(([k, n]) => `${k} ${n}`).join(' · ')}）· 回放后仍被判失败 ${realFailures.caught}`,
   ];
   return { items, total: items.length, pass: items.length - fail, fail, agents, summary, stats };
 }

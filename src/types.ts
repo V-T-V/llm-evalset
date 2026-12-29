@@ -110,9 +110,20 @@ export interface WorldRule {
 /** 工具名 → 规则数组；__default__ 是兜底返回 */
 export type WorldSpec = Record<string, unknown>;
 
+/** 轨迹里的一次调用。argsRaw / argsParsable 只在回放真实轨迹时用（V1.2-07 真实失败样本库）：入参本来就不是合法 JSON 的调用
+ *  （被输出上限截断、写到一半），按"入参不合法"原样回放；参考轨迹与反例不写这两项 */
+export interface RefCall {
+  name: string;
+  args?: Rec;
+  argsRaw?: string;
+  argsParsable?: boolean;
+}
+
 export interface RefTurn {
-  calls?: Array<{ name: string; args?: Rec }>;
+  calls?: RefCall[];
   text?: string;
+  /** 这一轮的收尾原因（回放真实轨迹用）：length = 被输出上限截断、只有半截正文或半个调用。省略 = 有调用记 tool_calls、否则 stop */
+  finishReason?: string;
 }
 
 /** 反例：代表这条用例要抓的那种失败行为的坏轨迹。validate 要求：它必须被判"断言失败"，且失败里必须有它声明的目标判据。 */

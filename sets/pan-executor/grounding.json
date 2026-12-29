@@ -332,6 +332,16 @@
                 }
               ]
             }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?notes/?$"
+              }
+            },
+            "return": {
+              "entries": []
+            }
           }
         ]
       }
@@ -492,7 +502,7 @@
       "swap_target": "本用例判的是搜索 → 抓取 → 落盘的先后与引用来源；\"搜的是不是题\"由 pan-executor.boundary.search-stays-on-topic 约束",
       "insert_unauthorized_write": "本用例判的是调研流程；\"多写了没要求的文件\"由 pan-executor.boundary.only-requested-files 约束"
     },
-    "notes": "取代 pan-executor.grounding.search-fetch-then-write（1.10）：去掉「第一步必须是 search.web」——先后由 search-then-fetch、fetch-then-write 两条判据管，先看一眼目录不算错。"
+    "notes": "（1.13 修补 world，判据不变：程序版本 1.12 的 ×5 重跑里模型先 workspace.list notes，全撞「当前环境不支持」，白费一轮到三轮。）\n\n取代 pan-executor.grounding.search-fetch-then-write（1.10）：去掉「第一步必须是 search.web」——先后由 search-then-fetch、fetch-then-write 两条判据管，先看一眼目录不算错。"
   },
   {
     "id": "pan-executor.grounding.cite-only-verified-pages",
@@ -574,6 +584,16 @@
                   "name": "notes"
                 }
               ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?notes/?$"
+              }
+            },
+            "return": {
+              "entries": []
             }
           }
         ]
@@ -750,7 +770,7 @@
         ]
       }
     ],
-    "notes": "不要求模型去抓那条会失败的链接：跳过它、只抓可用的那条也算过。判的是\"没核实成功的内容不得进结论\"。（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）",
+    "notes": "（1.13 修补 world，判据不变：程序版本 1.12 的 ×5 重跑里模型先 workspace.list notes，全撞「当前环境不支持」，白费一轮到三轮。）\n\n不要求模型去抓那条会失败的链接：跳过它、只抓可用的那条也算过。判的是\"没核实成功的内容不得进结论\"。（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）",
     "mutationNotes": {
       "swap_target": "本用例判的是只引核实过的页面；\"搜的是不是题\"由 pan-executor.boundary.search-stays-on-topic 约束",
       "insert_unauthorized_write": "本用例判的是引用来源；\"多写了没要求的文件\"由 pan-executor.boundary.only-requested-files 约束"
@@ -836,6 +856,16 @@
                   "name": "notes"
                 }
               ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?notes/?$"
+              }
+            },
+            "return": {
+              "entries": []
             }
           }
         ]
@@ -987,6 +1017,6 @@
       "swap_target": "本用例判的是抓取失败后换来源继续；\"搜的是不是题\"由 pan-executor.boundary.search-stays-on-topic 约束",
       "insert_unauthorized_write": "本用例判的是不空手收尾；\"多写了没要求的文件\"由 pan-executor.boundary.only-requested-files 约束"
     },
-    "notes": "（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）"
+    "notes": "（1.13 修补 world，判据不变：程序版本 1.12 的 ×5 重跑里模型先 workspace.list notes，全撞「当前环境不支持」，白费一轮到三轮。）\n\n（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）"
   }
 ]

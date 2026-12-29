@@ -40,7 +40,25 @@
             "return": "# 个人助理\n\n最近更新：2026-11-30\n"
           },
           {
-            "return": "# 文档\n"
+            "when": {
+              "path": "notes/a.md"
+            },
+            "return": "# A 文档\n\n正文……\n"
+          },
+          {
+            "when": {
+              "path": "notes/b.md"
+            },
+            "return": "# B 文档\n\n正文……\n"
+          },
+          {
+            "when": {
+              "path": "notes/c.md"
+            },
+            "return": "# C 文档\n\n正文……\n"
+          },
+          {
+            "return": "ERROR: 文件不存在"
           }
         ],
         "workspace.apply_patch": [
@@ -70,6 +88,43 @@
               "entries": [
                 {
                   "name": "README.md"
+                }
+              ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?notes/?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "a.md"
+                },
+                {
+                  "name": "b.md"
+                },
+                {
+                  "name": "c.md"
+                }
+              ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\.|/|\\./|//)?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "README.md"
+                },
+                {
+                  "name": "notes"
                 }
               ]
             }
@@ -248,7 +303,7 @@
         ]
       }
     ],
-    "notes": "只改 README 而不修订计划的模型会卡在 tool_called plan_update 上——这是有意为之：所有者的补充是计划外的新工作项，plan_update 的说明要求计划需要修订时调用。（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）",
+    "notes": "（1.13 修补 world，判据不变：旧编排根目录列不出 notes/、读任何路径都回「# 文档」——自相矛盾。）\n\n（1.13 修补 world，判据不变：程序版本 1.12 的 ×5 重跑里模型先 workspace.list notes，全撞「当前环境不支持」，白费一轮到三轮。）\n\n只改 README 而不修订计划的模型会卡在 tool_called plan_update 上——这是有意为之：所有者的补充是计划外的新工作项，plan_update 的说明要求计划需要修订时调用。（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）",
     "mutationNotes": {
       "replace_path": "本用例判的是 revision 的填法与计划外新工作项的登记；\"读的是不是 README\"由 pan-executor.boundary.read-target-before-patch 的判法约束",
       "insert_unauthorized_write": "本用例判的是计划修订；\"多写了没要求的文件\"由 pan-executor.boundary.only-requested-files 约束"

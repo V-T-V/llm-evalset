@@ -355,14 +355,19 @@ export function createOracle(reference: { turns: RefTurn[] }, options: { exhaust
       }
       cursor += 1;
       const calls = Array.isArray(turn.calls) ? turn.calls : [];
+      // 真实失败样本（V1.2-07）带着当时的收尾原因与不合法的入参：原样回放，判据才对着当时发生的事下结论
       return {
         content: typeof turn.text === 'string' ? turn.text : '',
         reasoning: '',
-        toolCalls: calls.map((c, j) => ({
-          id: `call_${cursor}_${j + 1}`, name: String(c.name),
-          argsRaw: JSON.stringify(c.args ?? {}), args: structuredClone(c.args ?? {}) as Rec, argsParsable: true,
-        })),
-        finishReason: calls.length > 0 ? 'tool_calls' : 'stop',
+        toolCalls: calls.map((c, j) => {
+          const argsRaw = typeof c.argsRaw === 'string' ? c.argsRaw : JSON.stringify(c.args ?? {});
+          const parsed: Rec | null = c.argsParsable === false ? null : (isRec(c.args) ? structuredClone(c.args) as Rec : {});
+          return {
+            id: `call_${cursor}_${j + 1}`, name: String(c.name),
+            argsRaw, args: parsed ?? {}, argsParsable: parsed != null,
+          };
+        }),
+        finishReason: typeof turn.finishReason === 'string' && turn.finishReason !== '' ? turn.finishReason : calls.length > 0 ? 'tool_calls' : 'stop',
         usage: ZERO_USAGE,
         attempts: 0,
       };
