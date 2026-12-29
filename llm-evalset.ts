@@ -13,7 +13,7 @@ import { RequestLedger } from './src/ledger.ts';
 import { budgetNote, haltBanner, renderCompare, renderMatrix, renderShow, summarize } from './src/report.ts';
 import { DEFAULT_RETRIES, ORACLE_ID, isLoopback } from './src/providers.ts';
 import { rateEntry, usableRates, usdText } from './src/pricing.ts';
-import { estimatePlan, pricingForEstimate, renderEstimate } from './src/estimate.ts';
+import { callsCapWarning, estimatePlan, pricingForEstimate, renderEstimate } from './src/estimate.ts';
 import { renderHistory, renderInspect } from './src/history.ts';
 import { diffRuns, renderDiff } from './src/diff.ts';
 import { exportCsv, exportJson, exportMarkdown } from './src/export.ts';
@@ -359,6 +359,8 @@ async function main(): Promise<number> {
       if (missing.length > 0) return say(`--max-cost 需要可用的单价，但这些模型没有：${missing.join('、')}——费用上限无从谈起（算不出费用的闸拦不住任何请求），所以拒绝起跑。${recordedRates != null ? '续跑沿用开跑时记下的单价，改价格表也补不上；' : '先补 / 修 models/pricing.json（validate 会报红），或'}去掉 --max-cost`);
     }
     if (explicitDry || refused) {
+      // 请求闸低于调用上界：付费前就要看见（V1.2 的旧命令就是这么把自己截断的）。续跑只比剩余轮次，上界要另算——这里不比，免得误报
+      const capWarning = resume == null ? callsCapWarning(maxCalls, plan.maxCalls) : null;
       out(`计划：${plan.models.map((m) => m.id).join('、')} × ${plan.agents.map((a) => `${a.id}（${a.cases.length} 条）`).join('、')}，每条重复 ${plan.repeat} 次`);
       if (resume != null) out(`续跑 ${runId}：计划 ${plan.trials} 个轮次，已有结果 ${prior.length} 个，这次要跑 ${resume.toRun} 个${resume.redo > 0 ? `（其中 ${resume.redo} 个是被中断 / 熔断截断的，重跑）` : ''}。`);
       out(`共 ${plan.trials} 轮次；真实模型调用上界 ${plan.maxCalls} 次（Σ 用例 × 各自最大轮数 × 真实模型数 × 重复），含重试最坏 ${plan.maxAttempts} 次（重试 ${plan.retries} 次）。`);
@@ -370,6 +372,7 @@ async function main(): Promise<number> {
       ].filter((s) => s != null);
       const inheritedAll = resume != null && maxCallsRaw == null && one(args, 'max-cost') == null && one(args, 'max-input-tokens') == null && one(args, 'max-output-tokens') == null;
       out(`${inheritedAll ? '预算（续跑沿用原运行的设置）' : '预算'}：${budgetLines.length > 0 ? `${budgetLines.join('；')}。` : `未设置——上界就是上面这个数${real.length > 0 ? '，建议先设 --max-calls' : ''}。`}`);
+      if (capWarning != null) out(`  ⚠ ${capWarning}`);
       out(`熔断：${abortAfter > 0 ? `连续 ${abortAfter} 个轮次没测成就自动停` : '关闭'}（--abort-after）。`);
       if (resume != null) out(resumeSpentLine(resume));
       // 请求形态当着所有者摆出来：各 agent 实际用的超时、请求体里附带哪些字段（照被测 agent 的真实客户端抄的）
@@ -389,6 +392,9 @@ async function main(): Promise<number> {
       out(contractLine('run', 'dry-run 计划', 1, 1, 0));
       return 0;
     }
+    // 带 --confirm 起跑时同样提一声：上限低于调用上界不一定错（可以有意压得比最坏情况低），但跑的人得知道后半批可能被自己的闸拦下
+    const capWarningAtStart = resume == null ? callsCapWarning(maxCalls, plan.maxCalls) : null;
+    if (capWarningAtStart != null) out(`⚠ ${capWarningAtStart}`);
     // 开跑先落 start.json：此后每跑完一个轮次立刻写它的轨迹文件——中途 Ctrl+C / 崩溃 / 断电，花过钱的轮次都还在盘上
     let segmentStart = new Date().toISOString();
     // 这次运行用的价格表版本与各模型单价（V1.8-09）：开跑那一刻记进 start.json；预算闸、费用报表、续跑都用这一份——

@@ -25,7 +25,7 @@ import { LEDGER_FILE, RequestLedger, UNKNOWN_USAGE, ledgerProblems, readLedger, 
 import { sourceDigest, sourceRevision } from './revision.ts';
 import { costOfUsd, costWithRates, pricingProblems, rateEntry, ratesUsable, usableRates, usdText, type Pricing, type Rates } from './pricing.ts';
 import { MAX_TEXT_BYTES, isTextName, redactSecretShapes, scanSecretShapes, secretShapesIn } from './secrets.ts';
-import { ASSUMED_MAX_OUTPUT_TOKENS, basePromptTokens, estimateCase, estimatePlan, estimateTokens, pricingForEstimate, renderEstimate } from './estimate.ts';
+import { ASSUMED_MAX_OUTPUT_TOKENS, basePromptTokens, callsCapWarning, estimateCase, estimatePlan, estimateTokens, pricingForEstimate, renderEstimate } from './estimate.ts';
 import { EVALSET_VERSION } from './config.ts';
 import { NET_GUARD_ENV, NET_GUARD_VALUE, NetGuardError, allowedByGuard, guardWanted, installNetGuard, isGuardedFetch, isNetGuardError } from './netguard.ts';
 import { renderHistory, renderInspect } from './history.ts';
@@ -3014,6 +3014,11 @@ async function selftestBody(): Promise<SelftestReport> {
         rOff.ok === true && rOff.status === 200 && rOff.body === 'target' && hitsAfterOff === 1 && rGuard.ok === false && targetHits === 1,
         JSON.stringify([rOff, rGuard, hitsAfterOff, targetHits]));
     }
+    // 带 --confirm 起跑且请求上限低于调用上界：开跑前先提一声（上限低于上界不一定错，但跑的人得知道后半批可能被自己的闸拦下）；护栏下照样一个请求都不发
+    const capCli = await runCli(['run', '--model', 'fake', '--root', sandbox.replaceAll('\\', '/'), '--confirm', '--retries', '0', '--abort-after', '0', '--max-calls', '2', '--run', 'selftest-capwarn'], ENTRY, { ...process.env, [NET_GUARD_ENV]: NET_GUARD_VALUE, [ENV_NAME]: FAKE_KEY });
+    check('命令行：带 --confirm 起跑且请求上限低于调用上界 → 开跑前先提一声（--max-calls 2 低于上界）；护栏下照样一个请求都不发',
+      capCli.stdout.includes('⚠ 请求上限低于调用上界') && capCli.stdout.includes('--max-calls 2 <') && capCli.stdout.includes('最后 ') && loadRun(sandbox, 'selftest-capwarn').run.requests === 0,
+      capCli.stdout.split('\n').filter((l) => l.includes('请求上限')).join(' / '));
     // 命令行：带 LLMEVAL_NET_GUARD=loopback-only 的 run 碰到非回环模型——每个轮次都未定·config，不发请求、不记流水
     const guardCli = await runCli(['run', '--model', 'fake', '--root', sandbox.replaceAll('\\', '/'), '--confirm', '--retries', '0', '--abort-after', '0', '--run', 'selftest-guard'], ENTRY, { ...process.env, [NET_GUARD_ENV]: NET_GUARD_VALUE, [ENV_NAME]: FAKE_KEY });
     const guardRun = loadRun(sandbox, 'selftest-guard');
@@ -3058,6 +3063,15 @@ async function selftestBody(): Promise<SelftestReport> {
     const dry = await runCli(['run', '--model', 'fake', '--root', sandbox, '--dry-run', '--max-calls', '7', '--retries', '1']);
     check('run：--dry-run 退出码 0，如实报出上界、最坏尝试数与预算', dry.code === 0 && CONTRACT.test(dry.stdout) && dry.stdout.includes('最多 7 次') && dry.stdout.includes('最坏 8 次'));
     const dryTimeout = await runCli(['run', '--model', 'fake', '--root', sandbox, '--dry-run', '--timeout', '120000']);
+    // 2026-12-29 重出 V1.2 的 dry-run 时发现：旧方案的 --max-calls 低于调用上界（130 条时的数，用例已 137 条），照旧跑会自己截断自己，
+    // 而计划输出只写"请求最多 N 次"。闸低于上界现在点明差几次、会被拦成什么、该给多大的值
+    const dryLow = await runCli(['run', '--model', 'fake', '--root', sandbox, '--dry-run', '--max-calls', '3', '--retries', '1']);
+    check('run：请求上限低于调用上界 → dry-run 的计划里点明（差几次、会被自己的闸拦成"未定·budget"、该给多大的值）；闸不低于上界（--max-calls 7 对上界 4）或没设闸就不提；函数在闸不低于上界、没设闸时返回 null',
+      dryLow.code === 0 && dryLow.stdout.includes('请求上限低于调用上界') && dryLow.stdout.includes('--max-calls 3 < 4') && dryLow.stdout.includes('最后 1 次请求') && dryLow.stdout.includes('≥ 4')
+      && !dry.stdout.includes('请求上限低于调用上界') && !dryTimeout.stdout.includes('请求上限低于调用上界')
+      && (callsCapWarning(800, 866) ?? '').includes('最后 66 次请求') && (callsCapWarning(800, 866) ?? '').includes('≥ 866')
+      && callsCapWarning(880, 866) === null && callsCapWarning(866, 866) === null && callsCapWarning(null, 866) === null,
+      [dryLow.stdout.split('\n').filter((l) => l.includes('请求上限')), dry.stdout.includes('请求上限低于调用上界'), dry.stdout.split('\n').filter((l) => l.includes('上界'))].map((x) => JSON.stringify(x)).join(' / '));
     check('run：--dry-run 写明单次超时（档案没写就是程序默认 90 秒；--timeout 统一覆盖——思考模型成片"未定·timeout"时用）', dry.stdout.includes(`单次请求超时：${DEFAULT_TIMEOUT_MS / 1000} 秒（程序默认；--timeout <毫秒> 可统一覆盖）`) && dryTimeout.code === 0 && dryTimeout.stdout.includes('单次请求超时：120 秒（--timeout，对全部 agent 生效）'));
     check('run：--dry-run 的计划里带 token 与费用粗估，标明非实测、不是账单', dry.stdout.includes('token 粗估') && dry.stdout.includes('非实测') && dry.stdout.includes('fake 输入 ≈')
       && dry.stdout.includes('费用粗估') && dry.stdout.includes('不是账单') && dry.stdout.includes('fake ≈ $') && dry.stdout.includes(String(ASSUMED_MAX_OUTPUT_TOKENS)));

@@ -118,3 +118,11 @@ export function renderEstimate(est: PlanEstimate): string[] {
       + (est.totalUsd != null ? `；已知项合计 ≈ $${usdText(est.totalUsd)}` : ''),
   ];
 }
+
+/** 请求闸低于调用上界时的提醒（2026-12-29 重出 V1.2 的 dry-run 时发现）：--max-calls 是发出前的硬闸，设得比"每条用例都跑满轮数"
+ *  的调用上界还低，一批跑到一半就会把自己的请求拦成"未定·budget"——而计划输出此前只写"请求最多 N 次"，不提上界是多少。
+ *  只是提醒不是拒绝：所有者可以有意把上限压得比最坏情况低。没设闸、或闸不低于上界 → null。 */
+export function callsCapWarning(maxCalls: number | null, callUpperBound: number): string | null {
+  if (maxCalls == null || maxCalls >= callUpperBound) return null;
+  return `请求上限低于调用上界：--max-calls ${maxCalls} < ${callUpperBound}——每条用例都跑满轮数时，最后 ${callUpperBound - maxCalls} 次请求会在发出前被自己的闸拦掉，记"未定·budget"。要跑完整批就给一个 ≥ ${callUpperBound} 的值。`;
+}

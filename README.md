@@ -50,7 +50,7 @@ pnpm 脚本一律走 `llm-evalset.mjs` 启动壳；脚本名不能与 pnpm 内�
 
 退出码：`0` 通过 / `1` 有失败 / `2` 用法或数据问题（含未确认的真实调用、查不到的结果）/ `130` 运行被中断（Ctrl+C；已完成的轮次都已落盘）。
 
-当前状态（2026-12-28，程序版本 1.8）：自测 494 项、preflight 87 项、validate 653 项、锚点 77 个，全绿；oracle 回放 137/137；变异清单 139 条全部抓到（两份独立审查的 11 条 Important 已修；未声明工具的重问已与旗舰一致，`unknownTool: retry-feedback`——见 `docs/v1.8-report.md` §13）。Git 基线已建立：`main`，远端是 GitHub 公开仓库 [`V-T-V/llm-evalset`](https://github.com/V-T-V/llm-evalset)（2026-12-28 建为私有、同步，次日按所有者指示改为公开）。真实模型试测尚未进行（所有者已授权先跑 A + B 两批，等凭证环境变量就绪；分批方案与费用粗估见 `docs/v1.2-plan.md`）。
+当前状态（2026-12-29，程序版本 1.8）：自测 496 项、preflight 87 项、validate 653 项、锚点 77 个，全绿；oracle 回放 137/137；变异清单 142 条全部抓到（2026-12-28 全量重跑 139 条；之后新增 3 条与改动涉及的 4 条在同日重跑，均抓到——两份独立审查的 11 条 Important 已修；未声明工具的重问已与旗舰一致，`unknownTool: retry-feedback`——见 `docs/v1.8-report.md` §13）。Git 基线已建立：`main`，远端是 GitHub 公开仓库 [`V-T-V/llm-evalset`](https://github.com/V-T-V/llm-evalset)（2026-12-28 建为私有、同步，次日按所有者指示改为公开）。真实模型试测尚未进行（所有者已授权先跑 A + B 两批，等凭证环境变量就绪；分批方案与费用粗估见 `docs/v1.2-plan.md`）。
 
 ## 跑真实模型（花钱）
 
@@ -73,7 +73,7 @@ node llm-evalset.mjs run --resume <运行id> --confirm
 
 **Key 治理铁律的落地**：密钥只按变量名在运行时从进程环境读取，只进请求头；不读任何 `.env` 或兄弟项目的配置，不落盘，不进日志与错误消息。缺变量时该模型的全部轮次记为**未定**（不是失败，更不是通过）。
 
-`run` 的其它参数：`--agent <id|all>`（可逗号分隔多个）、`--case <id>`（**可给多次**，按用例清单精确圈定要跑的用例——分批试测就是这么圈批的；只给 `--case` 时自动定位所属 agent；清单里有不存在、已废弃或待校准的用例一律拒排，不悄悄少跑）、`--concurrency <n>`（默认 4）、`--retries <n>`（瞬时错误重试上限，默认 2，最多 10）、`--max-input-tokens <n>`、`--max-output-tokens <n>`、`--max-cost <usd>`、`--timeout <毫秒>`（统一覆盖各 agent 的单次请求超时，1000 毫秒～1 小时；不给时各 agent 用档案里照真实客户端抄的默认值——`pan-executor` / `pan-planner` / `pan-advisor` 120 秒、`pan-sense` 30 秒，档案没写的 90 秒。思考档位高的模型成片"未定·timeout"时调大；dry-run 列出各 agent 实际用的值，`manifest.json` 的 `timeoutByAgent` / `requestExtrasByAgent` 记下各 agent 实际用的超时与附带的字段）、`--run <id>`（给这次运行起名）、`--include-experimental`（连待校准用例一起跑）、`--quiet`、`--json`。续跑用 `--resume <运行id>`（见下面"长跑的安全网"），熔断阈值用 `--abort-after <n>`。
+`run` 的其它参数：`--agent <id|all>`（可逗号分隔多个）、`--case <id>`（**可给多次**，按用例清单精确圈定要跑的用例——分批试测就是这么圈批的；只给 `--case` 时自动定位所属 agent；清单里有不存在、已废弃或待校准的用例一律拒排，不悄悄少跑）、`--concurrency <n>`（默认 4）、`--retries <n>`（瞬时错误重试上限，默认 2，最多 10）、`--max-input-tokens <n>`、`--max-output-tokens <n>`、`--max-cost <usd>`、`--timeout <毫秒>`（统一覆盖各 agent 的单次请求超时，1000 毫秒～1 小时；不给时各 agent 用档案里照真实客户端抄的默认值——`pan-executor` / `pan-planner` / `pan-advisor` 120 秒、`pan-sense` 30 秒，档案没写的 90 秒。思考档位高的模型成片"未定·timeout"时调大；dry-run 列出各 agent 实际用的值，`manifest.json` 的 `timeoutByAgent` / `requestExtrasByAgent` 记下各 agent 实际用的超时与附带的字段）、`--run <id>`（给这次运行起名）、`--include-experimental`（连待校准用例一起跑）、`--quiet`、`--json`。续跑用 `--resume <运行id>`（见下面"长跑的安全网"），熔断阈值用 `--abort-after <n>`。`--max-calls <n>` 是发出前的硬闸，取**略高于** dry-run 给的调用上界：设得比上界低时，计划输出与带 `--confirm` 开跑前都会提一声（差几次、会被自己的闸拦成"未定·budget"、该给多大的值）——用例集变了之后旧的上限就会偏低，所以每批付费前都重出一遍 `--dry-run`。
 
 **长跑的安全网**（付费运行动辄上千次请求，中途出事不能把花过钱的结果弄丢；程序版本 1.6 起）：
 
