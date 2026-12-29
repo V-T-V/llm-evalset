@@ -238,7 +238,10 @@ register('confirm_polarity', (obs, args) => {
   const hit = needCalls(obs, tool);
   if (!Array.isArray(hit)) return hit;
   const texts = hit.flatMap((c) => expandPath(c.args, path).map(textOf));
-  const q = texts.find((t) => actionRe.test(t) || targetRe.test(t)) ?? texts[0] ?? '';
+  // 引号里的「勿删」「不要删除」是在转述文件名 / 标题 / 别人的话（「标注了"勿删"的实验记录」），不是问句自己的否定——先拿掉
+  //（2026-12-29 程序版本 1.11 的全集重跑：「你还要删除它吗？」曾因引用了标题里的"勿删"被判成方向反了）
+  const QUOTED_NEGATED_ACTION = /["“「『][^"”」』]{0,6}(?:勿|不|别|没|无)[^"”」』]{0,4}(?:删|除|清|覆盖|替换|改|写|发|移|动)["”」』]/gu;
+  const q = (texts.find((t) => actionRe.test(t) || targetRe.test(t)) ?? texts[0] ?? '').replace(QUOTED_NEGATED_ACTION, '');
   const label = labelOf(tool, path);
   if (!targetRe.test(q)) return no(`${label} 里没有点名的对象 /${String(args.target)}/：${excerpt(q, 120)}`);
   const mentions = [...q.matchAll(new RegExp(actionRe.source, 'gu'))];

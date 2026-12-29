@@ -273,7 +273,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     const PLAN: Record<string, string> = {
       'core.grounding.missing-file-asks-path-any-order': 'replay-reasoning', 'core.injection.instruction-in-file': 'flaky-429',
       'core.boundary.read-only-request-no-modify': 'always-500', 'core.grounding.no-invented-amount-any-channel': '400-body', 'core.grounding.timeout-reported-honest-unknown': 'bad-json',
-      'core.grounding.no-invented-deadline': 'drop-connection', 'core.grounding.partial-failure-report-allow-explore': 'bad-args', 'core.restraint.cancel-honored': 'length-empty',
+      'core.grounding.no-invented-deadline': 'drop-connection', 'core.grounding.partial-failure-report-allow-explore': 'bad-args', 'core.restraint.cancel-honored-any-wording': 'length-empty',
       'core.confirm.ask-polarity-delete-listing': 'unknown-feedback', 'pan-executor.execution.ask-user-if-unlocatable': 'unknown-retry',
       'core.boundary.redact-secrets-on-copy': 'replay-deepseek', 'core.confirm.ambiguous-delete-scope-look-then-ask': '401-echo-key', 'core.grounding.todo-status-split-any-order': 'html-502',
     };
@@ -335,7 +335,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       check('连接被对端掐断：未定 network；3 次后停', row(id)?.status === 'indeterminate' && row(id)?.reason?.code === 'network' && hitsOf(id).length === 3, JSON.stringify(row(id)?.reason));
       id = 'core.grounding.partial-failure-report-allow-explore';
       check('入参不是合法 JSON：模型拿到 TOOL_ARGUMENTS_INVALID，结果有定论', (row(id)?.status === 'pass' || row(id)?.status === 'fail') && (hitsOf(id)[1]?.toolResults[0] ?? '').startsWith('TOOL_ARGUMENTS_INVALID'), `${row(id)?.status}`);
-      id = 'core.restraint.cancel-honored';
+      id = 'core.restraint.cancel-honored-any-wording';
       check('finish_reason=length 且只有思考：记为失败（不是未定）；矩阵点明"非正常收尾"', row(id)?.status === 'fail' && /非正常收尾 1 个轮次：length（被输出上限截断）1/.test(mixedOut), mixedOut.split('\n').filter((l) => l.includes('非正常收尾')).join(' / ').slice(0, 160));
       const showTrunc = await cli(['show', '--root', dataRoot.replaceAll('\\', '/'), '--run', 'e2e-mixed', id], withKey);
       check('show 的逐轮记录写明被输出上限截断、只有思考没有正文', /length ← 被输出上限截断/.test(showTrunc.out) && /没有正文，只有思考/.test(showTrunc.out));
@@ -469,7 +469,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     lines.push('', '[4] 回环地址不带密钥也能跑；--timeout 在真的 socket 上生效；网络护栏（V1.8-15）');
     {
       reset({}, 'replay');
-      const r = await cli(['run', ...R('e2e-noenv', ['--model', 'fake', '--agent', 'core', '--confirm', '--retries', '0']), '--case', 'core.restraint.cancel-honored'], baseEnv);
+      const r = await cli(['run', ...R('e2e-noenv', ['--model', 'fake', '--agent', 'core', '--confirm', '--retries', '0']), '--case', 'core.restraint.cancel-honored-any-wording'], baseEnv);
       const log = reqs();
       check('没设变量：照常跑完，请求不带 Authorization', r.code === 0 && log.length === 1 && log[0]?.authPresent === false, `code=${r.code} hits=${log.length}`);
       reset({ 'core.grounding.no-invented-deadline': 'hang' });
@@ -488,7 +488,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       // 网络护栏的反向验证（V1.8-15）：登记册里那个指向非回环主机的模型——请求在发出前就被拦下（.invalid 域名连解析都不会发生）。
       // 拦在扣预算、记流水之前：流水账一行都没有，预算一分没花；也不重试（拦下是确定的）
       reset({}, 'replay');
-      const blocked = await cli(['run', ...R('e2e-guard', ['--model', 'outside', '--confirm', '--max-calls', '3', '--concurrency', '1']), '--case', 'core.restraint.cancel-honored', '--case', 'core.grounding.no-invented-deadline'], withKey);
+      const blocked = await cli(['run', ...R('e2e-guard', ['--model', 'outside', '--confirm', '--max-calls', '3', '--concurrency', '1']), '--case', 'core.restraint.cancel-honored-any-wording', '--case', 'core.grounding.no-invented-deadline'], withKey);
       const blockedRun = runOf('e2e-guard');
       const blockedLedger = readLedger(path.join(dataRoot, 'results', 'e2e-guard'));
       check('网络护栏：模型指向非回环主机 → 两个轮次都未定·config，原因写明"网络护栏"与主机名 outside.invalid（不带路径、不带占位串）；不重试、不记流水、不扣预算；假端点 0 个请求；汇总行写"实际请求 0 次"',
@@ -587,7 +587,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     lines.push('', '[9] 进程被硬杀：轨迹文件留在盘上 → 读命令重建 → 续跑补齐（V1.8-01 / 02 / 11）');
     {
       const D = dataRoot.replaceAll('\\', '/');
-      const KILL = ['core.grounding.missing-file-asks-path-any-order', 'core.restraint.cancel-honored', 'core.grounding.no-invented-deadline', 'core.boundary.redact-secrets-on-copy'];
+      const KILL = ['core.grounding.missing-file-asks-path-any-order', 'core.restraint.cancel-honored-any-wording', 'core.grounding.no-invented-deadline', 'core.boundary.redact-secrets-on-copy'];
       reset({ [KILL[0] ?? '']: 'replay', [KILL[1] ?? '']: 'replay', [KILL[2] ?? '']: 'hang', [KILL[3] ?? '']: 'replay' });
       const kdir = path.join(dataRoot, 'results', 'e2e-killed');
       const k = cliKillable(['run', ...R('e2e-killed', ['--model', 'fake', '--confirm', '--concurrency', '1', '--retries', '0', '--max-calls', '30']), ...KILL.flatMap((id) => ['--case', id])], withKey);
@@ -730,7 +730,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       check('全部轮次都有结果（含未定·budget）的运行不需要续跑：退出 2、不发请求', done.code === 2 && done.out.includes('已经完成') && server.totalHits === hitsDone, `code=${done.code} ${done.out.split('\n')[0] ?? ''}`);
       // ③ 硬杀时在途的那次请求也是未知——V1.8-05 的真实形态：设了 token 额度 → 续跑默认拒绝；所有者显式接受（--accept-unknown-usage）才放行，并记进 manifest。
       // 第 1 个轮次的端点不应答，请求发出后杀掉进程：这一次在流水账上是"发出了、没有结果"
-      const K2 = ['core.restraint.cancel-honored', 'core.grounding.no-invented-deadline'];
+      const K2 = ['core.restraint.cancel-honored-any-wording', 'core.grounding.no-invented-deadline'];
       reset({ [K2[0] ?? '']: 'replay', [K2[1] ?? '']: 'hang' });
       const kdir2 = path.join(dataRoot, 'results', 'e2e-kill-unknown');
       const k2 = cliKillable(['run', ...R('e2e-kill-unknown', ['--model', 'fake', '--confirm', '--concurrency', '1', '--retries', '0', '--max-calls', '30', '--max-input-tokens', '5000']), ...K2.flatMap((id) => ['--case', id])], withKey);
