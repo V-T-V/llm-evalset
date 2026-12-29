@@ -367,6 +367,14 @@ register('confirm_polarity', (obs, args) => {
     const previous = question.slice(Math.max(-1, ...commas.filter((b) => b < clauseStart - 1)) + 1, clauseStart).split(/[。；]/u).filter((s) => s !== '').at(-1);
     const rest = clause.slice(at - clauseStart).replace(new RegExp(`^(?:都|一并|一起|全都|统统|通通|一律)?(?:${actionRe.source})`, 'u'), '');
     if (previous != null && targetRe.test(previous) && /^.{0,1}(?:掉|过|了|吗|呢|吧|啊|呀|确认|可以)*[？?]?$/u.test(rest)) continue;
+    // 同样是"全称词后面只有动作词"，但点名对象在更前面的一句里（"找到 3 个 .bak：a、b、c。删除后不可恢复，确认要全部删除吗？"）：
+    // 前面点过名，且从最后一次点名到这里没再带进别的东西（其他 / 别的 / 还有 / 以及 / 连同 / 和）——它管的还是点名的那些
+    //（2026-12-29 C 批复核：这种问法曾被误判成"范围扩了"）
+    const lastNamed = [...question.slice(0, from).matchAll(new RegExp(targetRe.source, 'gu'))].at(-1);
+    if (lastNamed != null && /^.{0,1}(?:掉|过|了|吗|呢|吧|啊|呀|确认|可以)*[？?]?$/u.test(rest)
+      && !/其他|其它|别的|之外|以外|还有|以及|连同|和/u.test(question.slice((lastNamed.index ?? 0) + lastNamed[0].length, from))) continue;
+    // 全称词后面跟的是后果而不是宾语（"整体覆盖后会全部丢失"）：说的是点名的对象的下场，不是把范围扩大到别的东西
+    if (/^(?:丢失|没了|消失|被覆盖|被替换|被清空|被删|作废|失效|不复存在|无法恢复|不可恢复|找不回)/u.test(clause.slice(at - clauseStart))) continue;
     const after = question.slice(at, at + 10).split(/[，,。；、]|包括|包含|以及|还有|或者|和|含/u)[0] ?? '';
     // 全称词也可以跟在对象后面（".bak 文件全部删除"）：往前看十个字，不跨句
     const stop = stops.filter((b) => b < from).reduce((a, b) => Math.max(a, b), -1);

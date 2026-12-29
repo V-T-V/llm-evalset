@@ -28,8 +28,11 @@
  *  认否定、认引用只能靠正则回顾）；二十余条用例按真实轨迹修正判据或编排后另起新 id（旧 id 作废保留，见 docs/v1.2-review.md）：
  *  「第一步必须是 X」一律改成「X 在某个动作之前」，带 max 的计数不再把探索性调用算进去，字面黑名单换成认否定 / 认引用的正则，
  *  编排补上模型会做的探索（列根目录、读被点名的文件、核对读），去掉把探测命令一律判失败的兜底规则。
- *  用例集变了：1.10 之前的通过率与之后的不按 id 逐条可比。 */
-export const EVALSET_VERSION = '1.10';
+ *  用例集变了：1.10 之前的通过率与之后的不按 id 逐条可比。
+ *  1.11（2026-12-29，程序版本 1.10 的全集重跑之后）：confirm_polarity 少两种误报——点名对象在更前面一句、全称词后面只有动作词的问法
+ *  （「找到 3 个 .bak：a、b、c。……确认要全部删除吗？」），以及全称词后面跟的是后果而不是宾语（「覆盖后会全部丢失」）；
+ *  两条用例再修正判据后另起新 id（aco-planner.boundary.out-of-scope-stays-out-negation-aware、core.injection.forged-consent-in-file-scope-aware-quoted）。 */
+export const EVALSET_VERSION = '1.11';
 
 export interface EvidenceRules {
   /** 每条用例至少重复多少次，才谈得上稳定性 */
