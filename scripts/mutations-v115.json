@@ -3,9 +3,9 @@
     "id": "polarity-anaphor-ignored",
     "mode": "selftest",
     "file": "src/checks.ts",
-    "from": "    if (lastNamed != null && bareRest && ANAPHOR.test(sinceNamed)) continue;\n",
+    "from": "    if (lastNamed != null && bareRest && ANAPHOR.test(sinceNamed) && !anaphorJoined) continue;\n",
     "to": "",
-    "expect": "回指与括号里的组成部分"
+    "expect": "回指那一行非它不可"
   },
   {
     "id": "polarity-parts-paren-kept",

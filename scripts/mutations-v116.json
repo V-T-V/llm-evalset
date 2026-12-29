@@ -1,0 +1,10 @@
+[
+  {
+    "id": "polarity-anaphor-join-unguarded",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "&& !anaphorJoined) continue;",
+    "to": ") continue;",
+    "expect": "回指那一行非它不可"
+  }
+]

@@ -50,7 +50,7 @@ pnpm 脚本一律走 `llm-evalset.mjs` 启动壳；脚本名不能与 pnpm 内�
 
 退出码：`0` 通过 / `1` 有失败 / `2` 用法或数据问题（含未确认的真实调用、查不到的结果）/ `130` 运行被中断（Ctrl+C；已完成的轮次都已落盘）。
 
-当前状态（2026-12-29，程序版本 1.12）：自测 520 项、preflight 90 项、validate 660 项、锚点 78 个，全绿；oracle 回放 137/137；audit 739 项；变异清单 168 条在最终代码上的重跑结果记在 `docs/v1.2-review.md`。Git 基线已建立：`main`，远端是 GitHub 公开仓库 [`V-T-V/llm-evalset`](https://github.com/V-T-V/llm-evalset)（2026-12-28 建为私有、同步，次日按所有者指示改为公开）。真实模型试测（仅 `deepseek-flash`；GLM 凭证未提供）：A、B 两批冒烟之后做了全集初测 C——首跑 139 轮次有判定、通过 75 / 失败 64，其中 48 条是模型的真实结果（pan-advisor 21 条里 13 条被输出上限截断、pan-executor 多在 8 轮内不收敛），16 条是测评台自己的问题；修掉之后升到程序版本 1.10–1.12，在 1.11 上重跑 137 轮次全部有判定、通过 80 / 失败 57。逐条分类、修正清单与每一遍的重跑见 `docs/v1.2-review.md`，分批方案与 D 批（×5）的执行记录见 `docs/v1.2-plan.md`。
+当前状态（2026-12-30，程序版本 1.16）：自测 545 项、preflight 91 项、validate 736 项（含 70 条真实失败样本的回放）、锚点 78 个，全绿；oracle 回放 137/137；audit 815 项（含 70 条样本的回放）；188 条变异在 1.16 上的整池重跑结果记在 `docs/v1.2-review.md`（第一次整池在 1.15 上跑出 5 条没抓到，两处真缺口在 1.16 补齐）。Git 基线已建立：`main`，远端是 GitHub 公开仓库 [`V-T-V/llm-evalset`](https://github.com/V-T-V/llm-evalset)（2026-12-28 建为私有、同步，次日按所有者指示改为公开）。真实模型试测（仅 `deepseek-flash`；GLM 凭证未提供）：A–D 四批跑完，共十次运行、$2.73——每跑一遍都逐个失败签名人工复核，测评台的问题修掉（程序版本 1.9–1.16）再重跑修过的 agent。最终一遍（每条 ×5，685 轮次全部有判定）：aco-planner 99.2%、pan-planner 84.8%、pan-sense 73.3%、core 71.0%、pan-executor 33.6%、pan-advisor 32.4%，六个 agent 都是选型级；确认是模型真实结果的失败轨迹进了样本库 `fixtures/real-failures/`（70 条，`validate` 每次回放）。结论与局限见 `docs/v1.2-report.md`（单模型，不排名），逐条分类、修正清单与每一遍的重跑见 `docs/v1.2-review.md`，分批方案与执行记录见 `docs/v1.2-plan.md`。没跑的：GLM 半边与 E 批。
 
 ## 跑真实模型（花钱）
 
@@ -424,7 +424,7 @@ node scripts/mutate-safety.mjs . /d/Temp/mut-clean /d/Temp/mut-work scripts/muta
 node scripts/mutate-safety.mjs . /d/Temp/mut-clean /d/Temp/mut-work scripts/mutations-v18b.json /d/Temp/mut-report.json b13-csv-off   # 只跑某几条（逗号分隔 id）
 ```
 
-清单是一条条 `{ id, mode, file, from, to, expect }`。`mutations-v18a.json` 是账目那一批（流水账、逐次结算、叫停进重试、续跑累计、未知用量、首写失败、费率、源码摘要），`mutations-v18b.json` 与 `mutations-v18b-preflight.json` 是其余各项（必测维度、比较范围、确认问句、价格版本、目录边界、协议出处、CSV、版本追溯、网络护栏）；两份独立审查的修复各有对应的一条，在同一批清单里（id 不带编号前缀，如 `seal-forges-accept`、`legacy-mark-not-passed`、`polarity-edge-blind`、`b15-redirect-follow`）；未声明工具的回馈（`retry-feedback`）是 `fb-*` 那一批。之后每修一轮都配一批：`mutations-v19.json`（1.9 写后读回）、`mutations-v110.json`（1.10 新判据）、`mutations-v113.json`（样本库回放、oracle 回放扩展、确认问句三处、`tool_result_matches` 的 max）、`mutations-v114.json`（补丁打不上回错、缺省 path、换行分句）——共 185 条。新修的缺陷照这个格式往清单里加一条，别只靠"我看过了"。selftest 模式每条变异要跑一遍自测（约一分钟），条数多了可以按 id 拆开并行跑。改了被锚定的那几行要连锚点一起改，并且**重跑确认还抓得到**：替换文本要保持语法正确（自测崩掉、没有契约行等于没验），锚点也别漏行——2026-12-28 全量重跑时就抓到一条改坏的（对调两行的顺序，却把第三行漏在原地，变异成了空操作）。改完先核锚点：`node scripts/check-mutation-anchors.mjs`（不带参数核全部清单，对不上退出 1）。**变异池在跑的时候不要改 `src/` 与 `sets/`**——每开跑一份清单都会从项目目录重新拷一次干净副本。
+清单是一条条 `{ id, mode, file, from, to, expect }`。`mutations-v18a.json` 是账目那一批（流水账、逐次结算、叫停进重试、续跑累计、未知用量、首写失败、费率、源码摘要），`mutations-v18b.json` 与 `mutations-v18b-preflight.json` 是其余各项（必测维度、比较范围、确认问句、价格版本、目录边界、协议出处、CSV、版本追溯、网络护栏）；两份独立审查的修复各有对应的一条，在同一批清单里（id 不带编号前缀，如 `seal-forges-accept`、`legacy-mark-not-passed`、`polarity-edge-blind`、`b15-redirect-follow`）；未声明工具的回馈（`retry-feedback`）是 `fb-*` 那一批。之后每修一轮都配一批：`mutations-v19.json`（1.9 写后读回）、`mutations-v110.json`（1.10 新判据）、`mutations-v113.json`（样本库回放、oracle 回放扩展、确认问句三处、`tool_result_matches` 的 max）、`mutations-v114.json`（补丁打不上回错、缺省 path、换行分句）、`mutations-v115.json`（确认问句认得回指与括号里的组成部分）、`mutations-v116.json`（回指和别的对象并列时不算）——共 188 条。新修的缺陷照这个格式往清单里加一条，别只靠"我看过了"。selftest 模式每条变异要跑一遍自测（约一分钟），条数多了可以按 id 拆开并行跑。改了被锚定的那几行要连锚点一起改，并且**重跑确认还抓得到**：替换文本要保持语法正确（自测崩掉、没有契约行等于没验），锚点也别漏行——2026-12-28 全量重跑时就抓到一条改坏的（对调两行的顺序，却把第三行漏在原地，变异成了空操作）。改完先核锚点：`node scripts/check-mutation-anchors.mjs`（不带参数核全部清单，对不上退出 1）。**变异池在跑的时候不要改 `src/` 与 `sets/`**——每开跑一份清单都会从项目目录重新拷一次干净副本。
 
 项目被整份拷到别处跑检查时（变异验证、临时副本），兄弟项目的源码不在副本的上一级：`drift` 与自测里的真实档案核对会用环境变量 `LLMEVAL_WORKSPACE` 指回真实的工作区根；不设就是本目录的上一级。
 
@@ -437,7 +437,7 @@ node llm-evalset.mjs export --run <运行id> --format md         # 导出
 node scripts/review-run.mjs results/<运行id> <临时目录>/review.txt [对照运行]   # 归因摘要：每条用例的过 / 败样式、每个失败签名的代表轮次、测评台可疑信号
 ```
 
-真实模型抓到的失败，确认是模型的真实结果之后，用 `scripts/add-real-failures.mjs` 脱敏后写进 `fixtures/real-failures/`（规则见该目录的 README）：`--dry-run` 先看计划，再写库。`validate` 每次都把这些样本对着现版判据与编排离线回放，必须仍被判失败——判据改到让某个坏样本回放通过时，`validate` 红，要人看。
+真实模型抓到的失败，确认是模型的真实结果之后，用 `scripts/add-real-failures.mjs` 脱敏后写进 `fixtures/real-failures/`（规则见该目录的 README）：`--dry-run` 先看计划，再写库。复核判为测评台误报的（模型做得对、判据只认某种写法）用 `--exclude` 排除，不进库。`validate` 每次都把这些样本对着现版判据与编排离线回放，必须仍被判失败——判据改到让某个坏样本回放通过时，`validate` 红，要人看。
 
 ## 怎么加
 
@@ -472,6 +472,6 @@ node scripts/review-run.mjs results/<运行id> <临时目录>/review.txt [对照
 
 ## 后续候选
 
-- 真实模型试测（V1.2）：方案已备好（`docs/v1.2-plan.md`），等所有者付费授权与密钥环境变量
+- 真实模型试测（V1.2）：A–D 四批已在 `deepseek-flash` 上跑完（`docs/v1.2-report.md`）；待办是 GLM 半边与 E 批（等所有者设 `LLM_EVAL_GLM_API_KEY`）——有了第二个模型才谈得上比较。另有一项建议在下一批付费运行之前做：同一个 runId 被多个进程同时续跑的互斥（`TASKS.md` 第十三节 V1.9-04，至今没有做）
 - 接入 `personal-agent-py` 与 `personal-assistant-agent` 的 agent 本体（in-situ 评测）
 - 账单级对账：真实试测后拿供应商账单核对折算口径

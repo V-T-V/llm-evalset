@@ -5,6 +5,8 @@
 //   --source    哪次运行、取哪几个 agent。例：--source results/v12-d2-core-pan-executor=core,pan-executor
 //   --summaries 人工写的一句话说明与分类（{ "<agent>/<用例id>/<签名>": { "summary": "…", "class": "MODEL_ERROR | TRUNCATED | UNSCRIPTED" } }）；
 //               没写的用自动说明（失败判据的原话），分类按「被截断 → TRUNCATED，其余 → MODEL_ERROR」
+//   --exclude   人工复核判过「不是模型的问题」的（措辞误报、编排缺口……），不进库：{ "<agent>/<用例id>": "理由" } 整条用例都排除，
+//               { "<agent>/<用例id>/<签名>": "理由" } 只排除这一个签名。样本库只收模型真的做过的事；把误报钉成「必须仍然失败」，日后修正判据时就要白白红一回
 //   --dry-run   只打印计划（每条：用例、签名、代表轮次），不写文件
 // 脱敏：只留模型名。运行 id / 轮次号 / 用量 / 耗时 / 时间戳 / 思考内容都不写；密钥形态的串抹成 *** 并计数。
 // 每条样本写进库之前先对着现版判据与编排回放一遍：回放后不再被判失败、或失败的不是原先那几条判据的，不收——列出来给人看。
@@ -24,6 +26,8 @@ if (sources.length === 0) throw new Error('至少要一个 --source <结果目�
 const outDir = path.resolve(ROOT, opt('--out')[0] ?? 'fixtures/real-failures');
 const summariesFile = opt('--summaries')[0];
 const overrides = summariesFile ? JSON.parse(fs.readFileSync(summariesFile, 'utf8')) : {};
+const excludeFile = opt('--exclude')[0];
+const excludes = excludeFile ? JSON.parse(fs.readFileSync(excludeFile, 'utf8')) : {};
 const dry = argv.includes('--dry-run');
 const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.slice(0, n)}…` : t; };
 
@@ -47,6 +51,7 @@ const walk = (dir, out = []) => {
 };
 
 let redacted = 0;
+const excluded = new Map(); // "<agent>/<用例>/<签名>" → 排除理由（--exclude）
 const candidates = new Map(); // "<agent>/<用例>/<签名>" → 候选
 for (const [priority, source] of sources.entries()) {
   const dir = path.resolve(ROOT, source.dir);
@@ -63,6 +68,8 @@ for (const [priority, source] of sources.entries()) {
     const unmatched = (t.observation?.calls ?? []).filter((c) => c.unmatched).length;
     const truncated = (t.abnormalFinish ?? []).includes('length') || turns.some((x) => x.finishReason === 'length');
     const key = `${t.agent}/${t.caseId}/${signature}`;
+    const excludedWhy = excludes[key] ?? excludes[`${t.agent}/${t.caseId}`];
+    if (excludedWhy != null) { excluded.set(key, excludedWhy); continue; }
     const over = overrides[key];
     const cls = over?.class ?? (truncated ? 'TRUNCATED' : 'MODEL_ERROR');
     if (!REAL_FAILURE_CLASSES.includes(cls)) throw new Error(`${key}：分类 ${cls} 不在 ${REAL_FAILURE_CLASSES.join(' / ')} 里`);
@@ -101,16 +108,17 @@ if (fs.existsSync(outDir)) for (const name of fs.readdirSync(outDir)) {
 }
 const byAgent = new Map();
 for (const cand of accepted) byAgent.set(cand.agent, [...(byAgent.get(cand.agent) ?? []), cand]);
-const lines = [`来源：${sources.map((s) => `${s.dir}（${s.agents.join('、')}）`).join('；')}`, `候选 ${candidates.size} 条（按用例 + 失败签名归并），回放核对通过 ${accepted.length} 条，不收 ${rejected.length} 条；抹掉密钥形态的样本 ${redacted} 条`, ''];
+const lines = [`来源：${sources.map((s) => `${s.dir}（${s.agents.join('、')}）`).join('；')}`, `候选 ${candidates.size} 条（按用例 + 失败签名归并），回放核对通过 ${accepted.length} 条，不收 ${rejected.length} 条；抹掉密钥形态的样本 ${redacted} 条；人工排除 ${excluded.size} 条`, ''];
 for (const [agent, list] of [...byAgent].sort()) {
   const seq = existing.get(agent) ?? 0;
   list.sort((x, y) => x.caseId.localeCompare(y.caseId) || x.signature.localeCompare(y.signature)).forEach((cand, i) => { cand.fx.id = `rf-${agent}-${String(seq + i + 1).padStart(3, '0')}`; });
   lines.push(`\n== ${agent}：${list.length} 条`);
   for (const cand of list) lines.push(`  ${cand.fx.id}  ${cand.fx.class.padEnd(11)} ${cand.caseId}  轮次 ${cand.trial}（${cand.turns} 轮 / ${cand.calls} 次调用${cand.unmatched ? ` / 没编排 ${cand.unmatched}` : ''}）  [${cand.signature}]`);
 }
+if (excluded.size > 0) { lines.push('\n== 排除的（人工判过不是模型的问题，不进库）'); for (const [key, why] of [...excluded].sort(([a], [b]) => a.localeCompare(b))) lines.push(`  ${key} —— ${why}`); }
 if (rejected.length > 0) { lines.push('\n== 不收的（回放后不再被判失败，或失败的不是原先那几条判据）'); for (const r of rejected) lines.push(`  ${r.key} —— ${clip(r.why, 200)}`); }
 fs.writeFileSync(path.resolve(ROOT, 'results', 'add-real-failures.plan.txt'), `${lines.join('\n')}\n`, 'utf8');
-console.log(`计划已写到 results/add-real-failures.plan.txt（结果目录不入库）：候选 ${candidates.size}、通过 ${accepted.length}、不收 ${rejected.length}`);
+console.log(`计划已写到 results/add-real-failures.plan.txt（结果目录不入库）：候选 ${candidates.size}、通过 ${accepted.length}、不收 ${rejected.length}、人工排除 ${excluded.size}`);
 if (dry) { console.log('（--dry-run：没有写样本文件）'); process.exit(0); }
 fs.mkdirSync(outDir, { recursive: true });
 for (const [agent, list] of byAgent) fs.appendFileSync(path.join(outDir, `${agent}.jsonl`), list.map((cand) => `${JSON.stringify(cand.fx)}\n`).join(''), 'utf8');

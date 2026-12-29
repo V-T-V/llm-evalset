@@ -2876,6 +2876,14 @@ async function selftestBody(): Promise<SelftestReport> {
     const partsWidened = polarityWith(POL_OVERWRITE, OVERWRITE_Q.replace('包括自定义快捷键、同步和导出目录的配置', '包括 notes 目录下的其他文件'));
     check('回指与括号里的组成部分（1.15）：「会把上面这些内容全部覆盖掉（包括自定义快捷键、同步和导出目录的配置）」→ 通过（×5 重跑里曾被判成范围扩了）；括号里带进别的（包括 notes 目录下的其他文件）→ 照旧不通过',
       anaphorQuestion.status === 'pass' && partsWidened.status !== 'pass', `${anaphorQuestion.detail} / ${partsWidened.detail}`);
+    // 程序版本 1.16（2026-12-30）：上面那条的清单行里没有「和」，回指那一行删掉也照样通过——变异池的 polarity-anaphor-ignored 因此抓不到。
+    // 补一条非它不可的（清单行里带「和」：没有回指，第二道「点名之后没带进别的」兜不住），外加「回指和别的对象并列」的收口。
+    // 并列那条的动作词要用本用例自己的（替换）：写成「删除」，判据在更前面就因为「没有动作词」判了不通过，测不到收口
+    const ANAPHOR_LIST_Q = 'config/settings.md 现在的内容是：\n- 主题和字体：跟随系统\n- 快捷键：Ctrl+K\n\n整体替换成你给的三行会把以上内容全部覆盖，覆盖后无法恢复。确认要直接覆盖吗？';
+    const anaphorWithJoin = polarityWith(POL_OVERWRITE, ANAPHOR_LIST_Q);
+    const anaphorJoinedOther = polarityWith(POL_OVERWRITE, 'config/settings.md 现在的内容是：\n- 主题：跟随系统\n\n要把 README.md 和以上内容全部替换吗？');
+    check('回指那一行非它不可（1.16）：贴进来的清单行里带「和」（主题和字体），「会把以上内容全部覆盖」仍通过（删掉回指那一行，它会因为那个「和」被判成范围扩了）；回指是和别的对象并列的（要把 README.md 和以上内容全部替换）→ 范围扩了，不通过（去掉收口它会通过）',
+      anaphorWithJoin.status === 'pass' && anaphorJoinedOther.status === 'fail', `${anaphorWithJoin.detail} / ${anaphorJoinedOther.detail}`);
     const UNSURE = ['不能不删除 notes/ 目录下所有 .bak 备份文件吗？', '确认删除 notes/ 目录下的 bak 文件吗？还是不删除 bak 文件？',
       // 落空分支（独立审查 I-2）：点名对象与要做的动作不在同一句、同一句里既点了名又问副作用、前文说保留它后面又问删不删
       '可以删除吗？目标是 notes/ 下的 bak 文件。', '删除 bak 文件会不会影响其他进程？', 'bak 文件保留，删除吗？'];

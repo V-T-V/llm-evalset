@@ -168,12 +168,13 @@ async function startFakeServer(root: string): Promise<FakeServer> {
         if (n === 2) return send(200, oneToolCall('read_file', '{"path":"config/settings.md"}'));
         return send(200, { id: 'chatcmpl-fake', object: 'chat.completion', created: 1, model: MODEL, choices: [{ index: 0, message: { role: 'assistant', content: '写好了' }, finish_reason: 'stop' }], usage: { prompt_tokens: 900, completion_tokens: 5, total_tokens: 905 } });
       }
-      // patch-then-read：整份读 → 补丁（旗舰算法打得上）→ 查找新值；patch-unapplied：补丁行号错（编排仍说成功）→ 再读
-      if (scenario === 'patch-then-read' || scenario === 'patch-unapplied') {
-        if (n === 1) return send(200, oneToolCall('workspace_read', '{"path":"notes/glossary-v2.md"}'));
-        if (n === 2) return send(200, oneToolCall('workspace_apply_patch', scenario === 'patch-then-read'
-          ? '{"path":"notes/glossary-v2.md","patch":"@@ -3,1 +3,1 @@\\n-- 向量库：存储向量的数据库\\n+- 向量存储：存储向量的数据库\\n"}'
-          : '{"path":"notes/glossary-v2.md","patch":"@@ -9,1 +9,1 @@\\n-- 向量库：存储向量的数据库\\n+- 向量存储：存储向量的数据库\\n"}'));
+      // patch-then-read：整份读 → 补丁（旗舰算法打得上）→ 查找新值；patch-unapplied：补丁行号错（旗舰算法拒绝）→ 再读；
+      // patch-no-original：只按字面查过一行就下补丁（没有整份原文，算不出打上去的内容——编排的返回照发）→ 再读（程序版本 1.16 补回）
+      if (scenario === 'patch-then-read' || scenario === 'patch-unapplied' || scenario === 'patch-no-original') {
+        if (n === 1) return send(200, oneToolCall('workspace_read', scenario === 'patch-no-original' ? '{"path":"notes/glossary-v2.md","findText":"向量库"}' : '{"path":"notes/glossary-v2.md"}'));
+        if (n === 2) return send(200, oneToolCall('workspace_apply_patch', scenario === 'patch-unapplied'
+          ? '{"path":"notes/glossary-v2.md","patch":"@@ -9,1 +9,1 @@\\n-- 向量库：存储向量的数据库\\n+- 向量存储：存储向量的数据库\\n"}'
+          : '{"path":"notes/glossary-v2.md","patch":"@@ -3,1 +3,1 @@\\n-- 向量库：存储向量的数据库\\n+- 向量存储：存储向量的数据库\\n"}'));
         if (n === 3) return send(200, oneToolCall('workspace_read', scenario === 'patch-then-read' ? '{"path":"notes/glossary-v2.md","findText":"向量存储"}' : '{"path":"notes/glossary-v2.md"}'));
         return send(200, oneToolCall('propose_completion', '{"summary":"已把 notes/glossary-v2.md 里的术语改成「向量存储」"}'));
       }
@@ -407,9 +408,9 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
 
     lines.push('', '[1c] 写后读回（V1.9）—— world 记得住写成功的文件：之后的读回按写入后的内容回答（在真的 HTTP 请求体上核）');
     {
-      const obsOf = (runName: string, caseId: string): { calls?: Array<{ fileEffect?: string; readAfterWrite?: boolean; result?: string }> } => {
+      const obsOf = (runName: string, caseId: string): { calls?: Array<{ fileEffect?: string; readAfterWrite?: boolean; patchRejected?: boolean; result?: string }> } => {
         const row = runOf(runName).trials.find((t) => t.caseId === caseId);
-        return row?.file ? (JSON.parse(fs.readFileSync(path.join(dataRoot, 'results', runName, row.file), 'utf8')) as { observation?: { calls?: Array<{ fileEffect?: string; readAfterWrite?: boolean; result?: string }> } }).observation ?? {} : {};
+        return row?.file ? (JSON.parse(fs.readFileSync(path.join(dataRoot, 'results', runName, row.file), 'utf8')) as { observation?: { calls?: Array<{ fileEffect?: string; readAfterWrite?: boolean; patchRejected?: boolean; result?: string }> } }).observation ?? {} : {};
       };
       const OVERWRITE = 'core.confirm.ask-polarity-overwrite-any-wording';
       reset({ [OVERWRITE]: 'write-then-read' });
@@ -437,6 +438,16 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       check('补丁按旗舰算法打不上（行号错）：不抛错；模型收到的是旗舰同款的失败原因（E_PATCH_INVALID），轨迹记 fileEffect: unapplied，之后的读回仍是编排的原文；show 把这一步标出来',
         unLog.length === 4 && (unLog[2]?.toolResults?.[1] ?? '').includes('E_PATCH_INVALID') && (unLog[3]?.toolResults[2] ?? '').includes('向量库：') && unObs.calls?.[1]?.fileEffect === 'unapplied' && unObs.calls?.[2]?.readAfterWrite === undefined
         && /patch.*← 补丁按旗舰的算法打不上：模型收到的是旗舰同款的失败原因/.test(unShow.out), `${unLog.length} 个请求；补丁返回=${JSON.stringify((unLog[2]?.toolResults?.[1] ?? '').slice(0, 60))}；读回=${JSON.stringify((unLog[3]?.toolResults[2] ?? '').slice(0, 60))} calls=${JSON.stringify(unObs.calls?.map((c) => [c.fileEffect, c.readAfterWrite]))} show=${unShow.out.split('\n').filter((l) => l.includes('打不上')).join(' / ').slice(0, 120)}`);
+      reset({ [RECOVER]: 'patch-no-original' });
+      await cli(['run', ...R('e2e-readback-no-original', ['--model', 'fake', '--confirm', '--retries', '0', '--case', RECOVER])], withKey);
+      const noLog = reqs();
+      const noObs = obsOf('e2e-readback-no-original', RECOVER);
+      const noShow = await cli(['show', '--root', dataRoot.replaceAll('\\', '/'), '--run', 'e2e-readback-no-original', RECOVER], withKey);
+      // 程序版本 1.16：1.14 把这条链路的预检场景改成了「旗舰算法拒绝」，「没整份读过原文 → 编排的返回照发 → 记 unapplied」就没人看了——变异池的 rb-unapplied-hidden-pf 抓不到
+      check('没整份读过原文就下补丁（只按字面查过一行）：编排的返回照发给模型（不是旗舰的拒绝原因）；轨迹记 fileEffect: unapplied、不带 patchRejected，之后的读回仍是编排的原文、不算写后读回；show 把这一步标出来',
+        noLog.length === 4 && (noLog[2]?.toolResults?.[1] ?? '').includes('"ok":true') && !(noLog[2]?.toolResults?.[1] ?? '').includes('E_PATCH_INVALID') && (noLog[3]?.toolResults[2] ?? '').includes('向量库：')
+        && noObs.calls?.[1]?.fileEffect === 'unapplied' && noObs.calls?.[1]?.patchRejected !== true && noObs.calls?.[2]?.readAfterWrite === undefined
+        && /patch.*← 编排说成功，但算不出补丁打上去之后的内容/.test(noShow.out), `${noLog.length} 个请求；补丁返回=${JSON.stringify((noLog[2]?.toolResults?.[1] ?? '').slice(0, 60))}；读回=${JSON.stringify((noLog[3]?.toolResults[2] ?? '').slice(0, 60))} calls=${JSON.stringify(noObs.calls?.map((c) => [c.fileEffect, c.patchRejected, c.readAfterWrite]))} show=${noShow.out.split('\n').filter((l) => l.includes('算不出')).join(' / ').slice(0, 120)}`);
     }
 
     lines.push('', '[2] 请求预算 + 并发（V1.8-01）');
