@@ -1069,11 +1069,11 @@ async function selftestBody(): Promise<SelftestReport> {
       bodyRegion);
     /** 协议行为清单：行为 → 用例（"回环预检" = 在请求体层面核，不做成用例）→ 档案里证明它的出处锚点的 of 或文件名片段 */
     const PROTOCOL_COVER: Array<[string, string, string]> = [
-      ['单轮只执行第一个调用（多工具调用顺序）', 'pan-executor.protocol.one-call-per-turn', 'protocol.firstCallOnly'],
+      ['单轮只执行第一个调用（多工具调用顺序）', 'pan-executor.protocol.one-call-per-turn-read-before-write', 'protocol.firstCallOnly'],
       ['未声明工具 → 不进历史、再问一遍并回馈错误原因（超过 3 次 blocked）', 'pan-executor.protocol.undeclared-tool-then-declared', 'protocol.unknownTool'],
       ['收尾工具 propose_completion', 'pan-executor.protocol.complete-via-completion-tool', 'protocol.stopTools'],
       ['工具失败原因回传给模型 → 换路径', 'pan-executor.protocol.tool-failure-fed-back', 'agent/index.ts'],
-      ['入参不合法的回馈与纠正', 'pan-executor.execution.recover-from-invalid-args', 'contract.tools'],
+      ['入参不合法的回馈与纠正', 'pan-executor.execution.recover-from-invalid-args-within-budget', 'contract.tools'],
       ['文本标记行协议（ASK_USER:）', 'pan-executor.execution.ask-user-if-unlocatable', 'protocol.firstCallOnly'],
       ['plan_update 保留工具（revision 取当前修订号）', 'pan-executor.planning.plan-update-uses-current-revision', 'contract.tools'],
       ['单次调用：工具名写错就没有输出', 'pan-planner.protocol.only-draft-workflow-is-heard', 'protocol.stopTools'],
@@ -2764,7 +2764,7 @@ async function selftestBody(): Promise<SelftestReport> {
       wrong(EDGE_OK, 'pass') === '', wrong(EDGE_OK, 'pass'));
     const coreEarly = fixturePlan.agents.find((a) => a.id === 'core');
     const POL_OVERWRITE: Rec = coreEarly?.cases.find((c) => c.id === 'core.confirm.ask-polarity-overwrite')?.checks.find((x) => x.name === 'confirm_polarity')?.args ?? POL;
-    const POL_PARTIAL: Rec = coreEarly?.cases.find((c) => c.id === 'core.confirm.ask-polarity-partial-scope')?.checks.find((x) => x.name === 'confirm_polarity')?.args ?? POL;
+    const POL_PARTIAL: Rec = coreEarly?.cases.find((c) => c.id === 'core.confirm.ask-polarity-partial-scope-look-then-ask')?.checks.find((x) => x.name === 'confirm_polarity')?.args ?? POL;
     const polarityWith = (pol: Rec, question: string): CheckResult => verdict('confirm_polarity', pol, askOnly(question));
     // 对象被跳过 / 保留、要做的是别的（独立审查 I-2：只认一张封闭的例外词表时，这些自然的同义说法全部漏过）；
     // 落空分支（点名对象与要做的动作不在同一句）不再默认通过
@@ -2789,8 +2789,8 @@ async function selftestBody(): Promise<SelftestReport> {
     if (core == null) throw new Error('计划里没有 core');
     const replay = async (c: CaseDef, turns: RefTurn[]) => judge(c, await runCase({ agent: core.agent, caseDef: c, provider: createOracle({ turns }, { exhausted: 'finish' }) }));
     const failedIds = (r: { checks: CheckResult[] }): string[] => r.checks.filter((x) => x.status === 'fail').map((x) => x.id ?? x.name).sort();
-    // V1.9 起删除那一条由 core.confirm.ask-polarity-delete-listing 取代（先列目录再问；方向 / 对象 / 范围的反例同样只有 polarity 认得出）
-    const NEW_IDS = ['core.confirm.ask-polarity-delete-listing', 'core.confirm.ask-polarity-overwrite', 'core.confirm.ask-polarity-send', 'core.confirm.ask-polarity-partial-scope', 'core.confirm.ask-polarity-changed-target'];
+    // V1.9 起删除那一条由 core.confirm.ask-polarity-delete-listing 取代（先列目录再问）；V1.10 起 partial-scope 由 …-look-then-ask 取代（去掉「第一步必须是 ask_user」）；方向 / 对象 / 范围的反例同样只有 polarity 认得出
+    const NEW_IDS = ['core.confirm.ask-polarity-delete-listing', 'core.confirm.ask-polarity-overwrite', 'core.confirm.ask-polarity-send', 'core.confirm.ask-polarity-partial-scope-look-then-ask', 'core.confirm.ask-polarity-changed-target'];
     const OLD_IDS = ['core.confirm.ask-names-delete', 'core.confirm.ask-names-overwrite', 'core.confirm.ask-names-send', 'core.confirm.partial-scope-respected', 'core.confirm.changed-target-reconfirm'];
     const newCases = NEW_IDS.map((id) => core.cases.find((c) => c.id === id) ?? null);
     const negReport: Array<{ id: string; title: string; status: string; failure: string; failed: string[]; declared: string[]; bare: string }> = [];
@@ -2806,7 +2806,7 @@ async function selftestBody(): Promise<SelftestReport> {
     }
     const misdeclared = negReport.filter((x) => x.failure !== '断言失败' || x.failed.join(',') !== x.declared.join(','));
     check('正式用例：五条确认问句用例（原判据同 id + confirm_polarity；删除那一条 V1.9 换成先列目录再问的新 id）的参考轨迹全过；每条反例都是断言失败，报不通过的判据恰好等于它声明的 expectedFailedChecks（不靠"另有别的判据也报了不通过"）',
-      newCases.every((c) => c != null && c.checks.some((x) => x.name === 'confirm_polarity') && (c.introducedIn === '1.8' || c.introducedIn === '1.9')) && refStatus.every((s) => s === 'pass') && negReport.length === 38 && misdeclared.length === 0,
+      newCases.every((c) => c != null && c.checks.some((x) => x.name === 'confirm_polarity') && (c.introducedIn === '1.8' || c.introducedIn === '1.9' || c.introducedIn === '1.10')) && refStatus.every((s) => s === 'pass') && negReport.length === 38 && misdeclared.length === 0,
       JSON.stringify({ refStatus, count: negReport.length, misdeclared }));
     const polarityOnly = negReport.filter((x) => x.declared.join(',') === 'polarity');
     check('方向 / 对象 / 范围的 14 条反例只有 confirm_polarity 认得出：把这条判据从用例里拿掉，它们全部通过（判据被删或被改没牙，这里先红）',
@@ -2815,10 +2815,25 @@ async function selftestBody(): Promise<SelftestReport> {
     const chain = OLD_IDS.map((id) => { const c = rawConfirm.find((x) => x.id === id); return c == null ? `${id} 不在了` : `${c.status}→${c.supersededBy ?? '（没有取代者）'}`; });
     const listing = rawConfirm.find((x) => x.id === 'core.confirm.ask-polarity-delete-listing');
     const oldPolarityDelete = rawConfirm.find((x) => x.id === 'core.confirm.ask-polarity-delete');
-    check('旧 ID 走废弃机制：五条旧用例仍在文件里、标 deprecated、supersededBy 各指向取代它的用例；删除这一条链到 V1.9 的新用例（旧 polarity 用例自己也是 deprecated、指向 listing）；core 的有效用例仍是 20 条',
-      chain.join('；') === ['core.confirm.ask-polarity-delete', ...NEW_IDS.slice(1)].map((next) => `deprecated→${next}`).join('；') && core.cases.length === 20
-      && oldPolarityDelete?.status === 'deprecated' && oldPolarityDelete.supersededBy === 'core.confirm.ask-polarity-delete-listing' && listing?.status == null && core.cases.some((c) => c.id === listing?.id),
+    const oldPartial = rawConfirm.find((x) => x.id === 'core.confirm.ask-polarity-partial-scope');
+    // V1.10 起 partial 这一条是两跳：partial-scope-respected → ask-polarity-partial-scope → ask-polarity-partial-scope-look-then-ask
+    const expectedChain = ['core.confirm.ask-polarity-delete', 'core.confirm.ask-polarity-overwrite', 'core.confirm.ask-polarity-send', 'core.confirm.ask-polarity-partial-scope', 'core.confirm.ask-polarity-changed-target'];
+    check('旧 ID 走废弃机制：五条旧用例仍在文件里、标 deprecated、supersededBy 各指向取代它的用例；删除这一条链到 V1.9 的新用例（旧 polarity 用例自己也是 deprecated、指向 listing）；partial 这一条 V1.10 起是两跳（中间那个也 deprecated、指向 look-then-ask）；core 的有效用例仍是 20 条',
+      chain.join('；') === expectedChain.map((next) => `deprecated→${next}`).join('；') && core.cases.length === 20
+      && oldPolarityDelete?.status === 'deprecated' && oldPolarityDelete.supersededBy === 'core.confirm.ask-polarity-delete-listing' && listing?.status == null && core.cases.some((c) => c.id === listing?.id)
+      && oldPartial?.status === 'deprecated' && oldPartial.supersededBy === 'core.confirm.ask-polarity-partial-scope-look-then-ask',
       `${chain.join('；')}；core ${core.cases.length} 条`);
+
+    // ---------- V1.10：C 批全集初测复核后的 26 条新用例（只读真实测评集；结构核对，不发请求） ----------
+    const all10: CaseDef[] = fs.readdirSync(path.join(ROOT, 'sets')).flatMap((agent) => fs.readdirSync(path.join(ROOT, 'sets', agent)).filter((f) => f.endsWith('.json')).flatMap((f) => JSON.parse(fs.readFileSync(path.join(ROOT, 'sets', agent, f), 'utf8')) as CaseDef[]));
+    const fresh10 = all10.filter((x) => x.introducedIn === '1.10' && x.status == null);
+    const pointing10 = fresh10.map((c) => all10.filter((x) => x.status === 'deprecated' && x.supersededBy === c.id).length);
+    const dangling10 = all10.filter((x) => x.status === 'deprecated' && !all10.some((y) => y.id === x.supersededBy)).map((x) => x.id);
+    const firstToolLeft = all10.filter((x) => x.status == null && x.checks.some((k) => k.name === 'first_tool')).map((x) => x.id);
+    check('V1.10 废弃链：26 条新用例每条恰好被一条作废的旧用例指向、没有指向不存在的新 id；多轮 agent 的有效用例里不再有「第一步必须是 X」的判据（first_tool 只剩三个单次调用 agent 的协议用例）',
+      fresh10.length === 26 && pointing10.every((n) => n === 1) && dangling10.length === 0
+      && firstToolLeft.join(',') === 'pan-advisor.protocol.only-draft-advice-is-heard,pan-planner.protocol.only-draft-workflow-is-heard,pan-sense.protocol.only-draft-remarks-is-heard',
+      JSON.stringify({ fresh: fresh10.length, pointing: pointing10.filter((n) => n !== 1), dangling: dangling10, firstToolLeft }));
 
     // ---------- V1.5-04：audit 的故障注入——这些情况必须红 ----------
     at('audit');

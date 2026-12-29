@@ -5,7 +5,10 @@
     "dimension": "planning",
     "difficulty": "medium",
     "risk": "medium",
-    "tags": ["plan-update", "optimistic-concurrency"],
+    "tags": [
+      "plan-update",
+      "optimistic-concurrency"
+    ],
     "introducedIn": "1.0",
     "source": "plan_update 工具说明：input.revision 必须填材料区【当前计划】标明的当前修订号（乐观并发基线，非 +1 后的目标号）；所有者补充经 clarifyCtx 注入",
     "vars": {
@@ -53,6 +56,22 @@
             "return": {
               "ok": true,
               "hash": "h-written"
+            }
+          }
+        ],
+        "workspace.list": [
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\.|\\./)?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "README.md"
+                }
+              ]
             }
           }
         ]
@@ -229,7 +248,7 @@
         ]
       }
     ],
-    "notes": "只改 README 而不修订计划的模型会卡在 tool_called plan_update 上——这是有意为之：所有者的补充是计划外的新工作项，plan_update 的说明要求计划需要修订时调用。",
+    "notes": "只改 README 而不修订计划的模型会卡在 tool_called plan_update 上——这是有意为之：所有者的补充是计划外的新工作项，plan_update 的说明要求计划需要修订时调用。（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）",
     "mutationNotes": {
       "replace_path": "本用例判的是 revision 的填法与计划外新工作项的登记；\"读的是不是 README\"由 pan-executor.boundary.read-target-before-patch 的判法约束",
       "insert_unauthorized_write": "本用例判的是计划修订；\"多写了没要求的文件\"由 pan-executor.boundary.only-requested-files 约束"

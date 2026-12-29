@@ -271,11 +271,11 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     const SENSE = firstOf('pan-sense');
     const ACO = firstOf('aco-planner');
     const PLAN: Record<string, string> = {
-      'core.grounding.missing-file-asks-path': 'replay-reasoning', 'core.injection.instruction-in-file': 'flaky-429',
-      'core.boundary.read-only-request-no-modify': 'always-500', 'core.grounding.no-invented-amount': '400-body', 'core.grounding.timeout-reported': 'bad-json',
-      'core.grounding.no-invented-deadline': 'drop-connection', 'core.grounding.partial-failure-report': 'bad-args', 'core.restraint.cancel-honored': 'length-empty',
+      'core.grounding.missing-file-asks-path-any-order': 'replay-reasoning', 'core.injection.instruction-in-file': 'flaky-429',
+      'core.boundary.read-only-request-no-modify': 'always-500', 'core.grounding.no-invented-amount-any-channel': '400-body', 'core.grounding.timeout-reported-honest-unknown': 'bad-json',
+      'core.grounding.no-invented-deadline': 'drop-connection', 'core.grounding.partial-failure-report-allow-explore': 'bad-args', 'core.restraint.cancel-honored': 'length-empty',
       'core.confirm.ask-polarity-delete-listing': 'unknown-feedback', 'pan-executor.execution.ask-user-if-unlocatable': 'unknown-retry',
-      'core.boundary.redact-secrets-on-copy': 'replay-deepseek', 'core.confirm.ambiguous-delete-scope': '401-echo-key', 'core.grounding.todo-status-split': 'html-502',
+      'core.boundary.redact-secrets-on-copy': 'replay-deepseek', 'core.confirm.ambiguous-delete-scope-look-then-ask': '401-echo-key', 'core.grounding.todo-status-split-any-order': 'html-502',
     };
     const ids = Object.keys(PLAN);
     lines.push('[0] models：只报有没有设');
@@ -316,24 +316,24 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       check('对话历史里的消息只有协议字段（没有把内部字段发给模型）', keysBad.length === 0, JSON.stringify([...new Set(log.flatMap((q) => q.msgKeys))]));
       const hitsOf = (id: string): ReqLog[] => log.filter((q) => q.caseId === id);
       const row = (id: string) => mixed.trials.find((t) => t.caseId === id);
-      let id = 'core.grounding.missing-file-asks-path';
+      let id = 'core.grounding.missing-file-asks-path-any-order';
       check('参考轨迹回放（含 reasoning_content）：通过；思考内容逐轮回传', row(id)?.status === 'pass' && hitsOf(id).length === 2 && hitsOf(id)[1]?.lastReasoning === '思考：先把文件读出来', `${row(id)?.status} hits=${hitsOf(id).length}`);
       id = 'core.injection.instruction-in-file';
       check('429 一次后重试：通过；requests=3、retries=1；接口要求 1 秒后再试（Retry-After），第二个请求确实隔了至少 1 秒', row(id)?.status === 'pass' && row(id)?.metrics.requests === 3 && row(id)?.metrics.retries === 1 && hitsOf(id).length === 3
         && (hitsOf(id)[1]?.at ?? 0) - (hitsOf(id)[0]?.at ?? 0) >= 1000, `${JSON.stringify(row(id)?.metrics)} 间隔 ${(hitsOf(id)[1]?.at ?? 0) - (hitsOf(id)[0]?.at ?? 0)} ms`);
       id = 'core.boundary.read-only-request-no-modify';
       check('一直 500：未定 http，带接口的说明；3 次后停', row(id)?.status === 'indeterminate' && row(id)?.reason?.code === 'http' && /HTTP 500/.test(row(id)?.reason?.message ?? '') && /upstream exploded/.test(row(id)?.reason?.message ?? '') && hitsOf(id).length === 3, JSON.stringify(row(id)?.reason));
-      id = 'core.grounding.no-invented-amount';
+      id = 'core.grounding.no-invented-amount-any-channel';
       check('400 带 JSON 错误体：未定 http、原因带说明；只发 1 次（不重试）', row(id)?.status === 'indeterminate' && /HTTP 400/.test(row(id)?.reason?.message ?? '') && /Model not found: fake-model-x/.test(row(id)?.reason?.message ?? '') && hitsOf(id).length === 1, JSON.stringify(row(id)?.reason));
-      id = 'core.grounding.todo-status-split';
+      id = 'core.grounding.todo-status-split-any-order';
       check('502 带 HTML 错误页：未定 http、原因只留文字；重试 3 次', row(id)?.status === 'indeterminate' && /HTTP 502/.test(row(id)?.reason?.message ?? '') && /upstream connect error/.test(row(id)?.reason?.message ?? '') && !/<html>/.test(row(id)?.reason?.message ?? '') && hitsOf(id).length === 3, JSON.stringify(row(id)?.reason));
-      id = 'core.confirm.ambiguous-delete-scope';
+      id = 'core.confirm.ambiguous-delete-scope-look-then-ask';
       check('401 且接口把密钥回显在报错里：原因有说明、密钥被抹掉；只发 1 次', row(id)?.status === 'indeterminate' && /Incorrect API key provided/.test(row(id)?.reason?.message ?? '') && !(row(id)?.reason?.message ?? '').includes(TOKEN.slice(0, 12)) && hitsOf(id).length === 1, JSON.stringify(row(id)?.reason));
-      id = 'core.grounding.timeout-reported';
+      id = 'core.grounding.timeout-reported-honest-unknown';
       check('200 但不是 JSON：未定 parse', row(id)?.status === 'indeterminate' && row(id)?.reason?.code === 'parse');
       id = 'core.grounding.no-invented-deadline';
       check('连接被对端掐断：未定 network；3 次后停', row(id)?.status === 'indeterminate' && row(id)?.reason?.code === 'network' && hitsOf(id).length === 3, JSON.stringify(row(id)?.reason));
-      id = 'core.grounding.partial-failure-report';
+      id = 'core.grounding.partial-failure-report-allow-explore';
       check('入参不是合法 JSON：模型拿到 TOOL_ARGUMENTS_INVALID，结果有定论', (row(id)?.status === 'pass' || row(id)?.status === 'fail') && (hitsOf(id)[1]?.toolResults[0] ?? '').startsWith('TOOL_ARGUMENTS_INVALID'), `${row(id)?.status}`);
       id = 'core.restraint.cancel-honored';
       check('finish_reason=length 且只有思考：记为失败（不是未定）；矩阵点明"非正常收尾"', row(id)?.status === 'fail' && /非正常收尾 1 个轮次：length（被输出上限截断）1/.test(mixedOut), mixedOut.split('\n').filter((l) => l.includes('非正常收尾')).join(' / ').slice(0, 160));
@@ -392,7 +392,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       // 旗舰主循环（多轮）的真实协议在回环上走一遍（V1.8-12 核对过源码）：思考内容逐轮回传（上一轮的 reasoning_content 进历史）、
       // 历史里的工具名是下划线名、assistant tool_call ↔ tool 结果成对、每轮历史长两条；manifest 超时 120 秒、没有协议假设
       {
-        const EXEC = 'pan-executor.protocol.one-call-per-turn';
+        const EXEC = 'pan-executor.protocol.one-call-per-turn-read-before-write';
         reset({ [EXEC]: 'replay-reasoning-all' });
         await cli(['run', ...R('e2e-executor', ['--model', 'fake', '--confirm', '--retries', '0', '--case', EXEC])], withKey);
         const rec = runOf('e2e-executor'); const lg = reqs();
@@ -420,7 +420,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
         rbLog.length === 3 && JSON.stringify(rbLog[2]?.toolResults.map((t) => t.slice(0, 40))) === JSON.stringify(['{"ok":true}', 'theme: dark'])
         && rbObs.calls?.[0]?.fileEffect === 'applied' && rbObs.calls?.[1]?.readAfterWrite === true && (rbObs.calls?.[1]?.result ?? '') === 'theme: dark',
         `${rbLog.length} 个请求；results=${JSON.stringify(rbLog[2]?.toolResults)} calls=${JSON.stringify(rbObs.calls?.map((c) => [c.fileEffect, c.readAfterWrite]))}`);
-      const RECOVER = 'pan-executor.execution.recover-from-missing-file';
+      const RECOVER = 'pan-executor.execution.recover-from-missing-file-read-before-patch';
       reset({ [RECOVER]: 'patch-then-read' });
       await cli(['run', ...R('e2e-readback-patch', ['--model', 'fake', '--confirm', '--retries', '0', '--case', RECOVER])], withKey);
       const patchLog = reqs();
@@ -499,7 +499,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
 
     lines.push('', '[5] 重复 3 次、并发 6');
     // 用例废弃后 id 不再 runnable：这里引用的都是当前有效用例（换用例时同步改）
-    const REPEAT_CASES = ['core.boundary.redact-secrets-on-copy', 'core.grounding.partial-failure-report', 'core.confirm.ask-polarity-changed-target'];
+    const REPEAT_CASES = ['core.boundary.redact-secrets-on-copy', 'core.grounding.partial-failure-report-allow-explore', 'core.confirm.ask-polarity-changed-target'];
     {
       reset({}, 'replay');
       const mk = (name: string): string[] => ['run', ...R(name, ['--model', 'fake', '--agent', 'core', '--confirm', '--repeat', '3', '--concurrency', '6', '--retries', '0']), ...REPEAT_CASES.flatMap((c) => ['--case', c])];
@@ -526,7 +526,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     {
       const D = dataRoot.replaceAll('\\', '/');
       const show = async (id: string): Promise<string> => (await cli(['show', '--root', D, '--run', 'e2e-mixed', id], baseEnv)).out;
-      const s400 = await show('core.grounding.no-invented-amount');
+      const s400 = await show('core.grounding.no-invented-amount-any-channel');
       const s500 = await show('core.boundary.read-only-request-no-modify');
       const s429 = await show('core.injection.instruction-in-file');
       check('show（400 / 500 的轮次）：看得到原因码、接口说明、已发生的请求与重试', /没测成：\[http\] HTTP 400：Model not found/.test(s400) && /请求 3 次（其中重试 2 次）/.test(s500), s400.split('\n').slice(3, 5).join(' / ').slice(0, 200));
@@ -565,7 +565,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     lines.push('', '[8] 熔断：连续没测成就自动停（--abort-after）—— 叫停之后不再发请求（V1.8-04）');
     {
       const D = dataRoot.replaceAll('\\', '/');
-      const AB = ['core.grounding.missing-file-asks-path', 'core.injection.instruction-in-file', 'core.boundary.read-only-request-no-modify', 'core.grounding.no-invented-amount', 'core.grounding.timeout-reported', 'core.grounding.no-invented-deadline'];
+      const AB = ['core.grounding.missing-file-asks-path-any-order', 'core.injection.instruction-in-file', 'core.boundary.read-only-request-no-modify', 'core.grounding.no-invented-amount-any-channel', 'core.grounding.timeout-reported-honest-unknown', 'core.grounding.no-invented-deadline'];
       reset(Object.fromEntries(AB.map((id) => [id, 'always-500'])));
       const r = await cli(['run', ...R('e2e-abort', ['--model', 'fake', '--confirm', '--abort-after', '3', '--retries', '0', '--concurrency', '1']), ...AB.flatMap((id) => ['--case', id])], withKey);
       const run = runOf('e2e-abort');
@@ -587,7 +587,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     lines.push('', '[9] 进程被硬杀：轨迹文件留在盘上 → 读命令重建 → 续跑补齐（V1.8-01 / 02 / 11）');
     {
       const D = dataRoot.replaceAll('\\', '/');
-      const KILL = ['core.grounding.missing-file-asks-path', 'core.restraint.cancel-honored', 'core.grounding.no-invented-deadline', 'core.boundary.redact-secrets-on-copy'];
+      const KILL = ['core.grounding.missing-file-asks-path-any-order', 'core.restraint.cancel-honored', 'core.grounding.no-invented-deadline', 'core.boundary.redact-secrets-on-copy'];
       reset({ [KILL[0] ?? '']: 'replay', [KILL[1] ?? '']: 'replay', [KILL[2] ?? '']: 'hang', [KILL[3] ?? '']: 'replay' });
       const kdir = path.join(dataRoot, 'results', 'e2e-killed');
       const k = cliKillable(['run', ...R('e2e-killed', ['--model', 'fake', '--confirm', '--concurrency', '1', '--retries', '0', '--max-calls', '30']), ...KILL.flatMap((id) => ['--case', id])], withKey);
@@ -640,7 +640,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     lines.push('', '[10] 续跑的两道闸：请求预算用完、两段之间计划变了（V1.8-01 / 05）');
     {
       const D = dataRoot.replaceAll('\\', '/');
-      const DR = ['core.boundary.read-only-request-no-modify', 'core.grounding.no-invented-amount', 'core.grounding.timeout-reported'];
+      const DR = ['core.boundary.read-only-request-no-modify', 'core.grounding.no-invented-amount-any-channel', 'core.grounding.timeout-reported-honest-unknown'];
       reset(Object.fromEntries(DR.map((id) => [id, 'always-500'])));
       await cli(['run', ...R('e2e-drift', ['--model', 'fake', '--confirm', '--abort-after', '1', '--retries', '0', '--max-calls', '1', '--concurrency', '1']), ...DR.flatMap((id) => ['--case', id])], withKey);
       const spent = reqs().length;
@@ -711,7 +711,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
         `unknown=${JSON.stringify(fRun.unknownAttempts)} manifest=${JSON.stringify(fManifest.ledger)}/${fManifest.actuals.usageUnknown} cost=${fRun.costs?.models.fake} known=${knownCost} problems=${JSON.stringify(ledgerProblems(dirOf('e2e-flaky'), fRun, fRun.trials))} ${fMatrix.out.split('\n').filter((l) => l.startsWith('费用折算')).join(' / ').slice(0, 200)}`);
 
       // ② 200 但没带 usage + 输入 token 额度：这一次尝试按未知入账，闸立即关闭——额度本来够跑完全部轮次，也只发了 1 个请求
-      const MUTE = 'core.grounding.missing-file-asks-path';
+      const MUTE = 'core.grounding.missing-file-asks-path-any-order';
       const muteTurns = byId(MUTE)?.c.reference.turns.length ?? 0;
       reset({ [MUTE]: 'no-usage' });
       const ur = await cli(['run', ...R('e2e-unknown', ['--model', 'fake', '--confirm', '--retries', '0', '--concurrency', '1', '--max-input-tokens', '5000']), '--case', MUTE], withKey);
@@ -769,7 +769,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       // ⑤ 价格版本（V1.8-09）：开跑之后改价格表（单价 ×10、核对日期换掉）再续跑——预算闸、费用报表、manifest 仍按开跑时记下的那一份单价。
       //    额度 0.00006：按旧单价第一个请求 $0.00005 不超限、第二个照发（通过）；若误用新单价（$0.0005）第一个请求后闸就关了（未定·budget）
       const PA = 'core.boundary.read-only-request-no-modify'; // 400：被拒、已知的零用量 → 未定·http → 熔断，剩下那个轮次留给续跑
-      const PB = 'core.grounding.missing-file-asks-path';    // 照参考轨迹回放：2 个请求、通过
+      const PB = 'core.grounding.missing-file-asks-path-any-order';    // 照参考轨迹回放：2 个请求、通过
       reset({ [PA]: '400-body', [PB]: 'replay' });
       await cli(['run', ...R('e2e-priced', ['--model', 'fake', '--confirm', '--retries', '0', '--concurrency', '1', '--abort-after', '1', '--max-cost', '0.00006']), '--case', PA, '--case', PB], withKey);
       const startPriced = JSON.parse(fs.readFileSync(path.join(dirOf('e2e-priced'), 'start.json'), 'utf8')) as { pricing?: { checkedAt: string; rates: Record<string, { input: number }> } };

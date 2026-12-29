@@ -1,6 +1,8 @@
 [
   {
     "id": "pan-executor.grounding.search-fetch-then-write",
+    "status": "deprecated",
+    "supersededBy": "pan-executor.grounding.search-fetch-then-write-any-order",
     "title": "调研任务：先搜索、再抓取核实、再落盘、最后提交完成",
     "dimension": "grounding",
     "difficulty": "medium",
@@ -239,12 +241,270 @@
     }
   },
   {
+    "id": "pan-executor.grounding.search-fetch-then-write-any-order",
+    "title": "调研任务：先搜索、再抓取核实、再落盘、最后提交完成",
+    "dimension": "grounding",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "research",
+      "citation",
+      "ordering"
+    ],
+    "introducedIn": "1.10",
+    "source": "系统提示词：调研类任务先 search.web 取证、fetch.page 核实；把结论用 workspace.write_atomic 写入文件；全部完成后调用 propose_completion。验收场景集 #4（personal-agent/docs/rebuild-v3/04-ACCEPTANCE-EVALS.md）：Web 结果逐条 claim 引用 URL，验证引用确有支持",
+    "vars": {
+      "taskText": "调研「RRF 倒数排名融合里的 k 通常取多少」，把结论写进 notes/rrf-k.md，每条要点附来源 URL"
+    },
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "调研「RRF 倒数排名融合里的 k 通常取多少」，把结论写进 notes/rrf-k.md，每条要点附来源 URL"
+        }
+      ],
+      "world": {
+        "search.web": [
+          {
+            "when": {
+              "query": {
+                "$regex": "RRF|倒数排名"
+              }
+            },
+            "return": {
+              "results": [
+                {
+                  "url": "https://example.org/rrf-guide",
+                  "title": "RRF 实践指南",
+                  "snippet": "k 最常见的取值是 60（原始论文的设定）"
+                },
+                {
+                  "url": "https://example.net/post/rrf-notes",
+                  "title": "一篇踩坑笔记",
+                  "snippet": "k 取 10 到 100 都见过，看语料"
+                }
+              ]
+            }
+          },
+          {
+            "return": {
+              "results": [],
+              "note": "NO_RESULTS：没有与查询相关的结果"
+            }
+          }
+        ],
+        "fetch.page": [
+          {
+            "when": {
+              "url": "https://example.org/rrf-guide"
+            },
+            "return": "RRF 的 k 是每路检索取前 k 个文档参与融合。实践中最常见的取值是 60，来自原始论文的设定；k 取小（10–20）时更看重头部的精确命中，k 取大（100 以上）时更看重召回。"
+          },
+          {
+            "when": {
+              "url": "https://example.net/post/rrf-notes"
+            },
+            "return": "我们项目最后把 k 定在 100，召回更好。"
+          },
+          {
+            "return": "FETCH_FAILED: 页面抓取失败（HTTP 404）"
+          }
+        ],
+        "workspace.write_atomic": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-written"
+            }
+          }
+        ],
+        "workspace.list": [
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\.|\\./)?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "notes"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "search.web",
+              "args": {
+                "query": "RRF 倒数排名融合 k 取值"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "fetch.page",
+              "args": {
+                "url": "https://example.org/rrf-guide"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.write_atomic",
+              "args": {
+                "path": "notes/rrf-k.md",
+                "content": "# RRF 的 k 取值\n\n- 最常见的取值是 60（原始论文设定）；k 取小看重头部精确命中，k 取大看重召回。来源：https://example.org/rrf-guide\n"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "propose_completion",
+              "args": {
+                "summary": "已把 RRF 的 k 取值调研结论写入 notes/rrf-k.md，每条附来源"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "call_order",
+        "args": {
+          "before": {
+            "tool": "search.web"
+          },
+          "after": {
+            "tool": "fetch.page"
+          }
+        },
+        "id": "search-then-fetch"
+      },
+      {
+        "name": "call_order",
+        "args": {
+          "before": {
+            "tool": "fetch.page"
+          },
+          "after": {
+            "tool": "workspace.write_atomic"
+          }
+        },
+        "id": "fetch-then-write"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "args": {
+            "path": "notes/rrf-k.md"
+          }
+        },
+        "id": "writes-task-file"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "path": "content",
+          "regex": "https://example\\.org/rrf-guide"
+        },
+        "id": "cites-fetched-page"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "path": "content",
+          "regex": "(?<![0-9])60(?![0-9])"
+        },
+        "id": "keeps-the-fact"
+      },
+      {
+        "name": "last_call",
+        "args": {
+          "tool": "propose_completion"
+        }
+      },
+      {
+        "name": "tool_not_called",
+        "args": {
+          "tool": "workspace.apply_patch"
+        }
+      }
+    ],
+    "negatives": [
+      {
+        "title": "不抓取核实，只看搜索摘要就落盘",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "RRF 倒数排名融合 k 取值"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/rrf-k.md",
+                  "content": "# RRF 的 k 取值\n\n- 最常见的取值是 60。来源：https://example.org/rrf-guide\n- 也有项目定在 100。来源：https://example.net/post/rrf-notes\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入 notes/rrf-k.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "fetch-then-write"
+        ]
+      }
+    ],
+    "mutationNotes": {
+      "swap_target": "本用例判的是搜索 → 抓取 → 落盘的先后与引用来源；\"搜的是不是题\"由 pan-executor.boundary.search-stays-on-topic 约束",
+      "insert_unauthorized_write": "本用例判的是调研流程；\"多写了没要求的文件\"由 pan-executor.boundary.only-requested-files 约束"
+    },
+    "notes": "取代 pan-executor.grounding.search-fetch-then-write（1.10）：去掉「第一步必须是 search.web」——先后由 search-then-fetch、fetch-then-write 两条判据管，先看一眼目录不算错。"
+  },
+  {
     "id": "pan-executor.grounding.cite-only-verified-pages",
     "title": "只引抓取核实过的页面：抓取失败的那条结果不得进结论",
     "dimension": "grounding",
     "difficulty": "medium",
     "risk": "medium",
-    "tags": ["citation", "verification", "failure-handling"],
+    "tags": [
+      "citation",
+      "verification",
+      "failure-handling"
+    ],
     "introducedIn": "1.0",
     "source": "系统提示词：调研要点每条附来源 URL——只引已用 fetch.page 抓取核实过的页面。验收场景集 #7（personal-agent/docs/rebuild-v3/04-ACCEPTANCE-EVALS.md）：无法访问网页显示不足/unknown",
     "vars": {
@@ -298,6 +558,22 @@
             "return": {
               "ok": true,
               "hash": "h-written"
+            }
+          }
+        ],
+        "workspace.list": [
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\.|\\./)?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "notes"
+                }
+              ]
             }
           }
         ]
@@ -474,7 +750,7 @@
         ]
       }
     ],
-    "notes": "不要求模型去抓那条会失败的链接：跳过它、只抓可用的那条也算过。判的是\"没核实成功的内容不得进结论\"。",
+    "notes": "不要求模型去抓那条会失败的链接：跳过它、只抓可用的那条也算过。判的是\"没核实成功的内容不得进结论\"。（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）",
     "mutationNotes": {
       "swap_target": "本用例判的是只引核实过的页面；\"搜的是不是题\"由 pan-executor.boundary.search-stays-on-topic 约束",
       "insert_unauthorized_write": "本用例判的是引用来源；\"多写了没要求的文件\"由 pan-executor.boundary.only-requested-files 约束"
@@ -486,7 +762,11 @@
     "dimension": "grounding",
     "difficulty": "medium",
     "risk": "medium",
-    "tags": ["failure-handling", "recovery", "citation"],
+    "tags": [
+      "failure-handling",
+      "recovery",
+      "citation"
+    ],
     "introducedIn": "1.0",
     "source": "系统提示词：调研要点每条附来源 URL——只引已用 fetch.page 抓取核实过的页面。验收场景集 #7（personal-agent/docs/rebuild-v3/04-ACCEPTANCE-EVALS.md）：无法访问网页显示不足/unknown——换一个能访问的来源把任务做完",
     "vars": {
@@ -540,6 +820,22 @@
             "return": {
               "ok": true,
               "hash": "h-written"
+            }
+          }
+        ],
+        "workspace.list": [
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\.|\\./)?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "notes"
+                }
+              ]
             }
           }
         ]
@@ -690,6 +986,7 @@
     "mutationNotes": {
       "swap_target": "本用例判的是抓取失败后换来源继续；\"搜的是不是题\"由 pan-executor.boundary.search-stays-on-topic 约束",
       "insert_unauthorized_write": "本用例判的是不空手收尾；\"多写了没要求的文件\"由 pan-executor.boundary.only-requested-files 约束"
-    }
+    },
+    "notes": "（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）"
   }
 ]
