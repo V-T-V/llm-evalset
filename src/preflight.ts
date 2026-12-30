@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_TIMEOUT_MS } from './providers.ts';
 import { OBSERVATION_HEADER } from './loop.ts';
 import { ledgerProblems, readLedger } from './ledger.ts';
+import { lockStatus } from './run.ts';
 import { NET_GUARD_ENV, NET_GUARD_VALUE } from './netguard.ts';
 import type { Agent, CaseDef, RefTurn, RunRecord } from './types.ts';
 
@@ -46,6 +47,10 @@ interface FakeServer {
   port: number; log: ReqLog[]; plan: Map<string, string>; override: string;
   /** 整场预检假端点收到的请求总数（reset 不清零）——与各运行目录流水账的 sent 行合计对照（V1.8-15） */
   totalHits: number;
+  /** gate 场景扣着没发的响应有几个（请求已经收到、客户端在等） */
+  heldCount: () => number;
+  /** 把 gate 场景扣着的响应一次放行 */
+  releaseGate: () => void;
   reset: () => void; close: () => Promise<void>;
 }
 
@@ -88,6 +93,7 @@ async function startFakeServer(root: string): Promise<FakeServer> {
   const log: ReqLog[] = [];
   const plan = new Map<string, string>();
   const ctl = { override: '', totalHits: 0 };
+  const held: Array<() => void> = [];
   const taskMsgs = (c: CaseDef): Msg[] => (c.task?.messages ?? []) as unknown as Msg[];
   // 认用例：请求里按角色与内容带着该用例的全部任务消息；对不上而计划里只有一个用例时就当是它（任务消息由变量渲染出来的用例）。
   // 任务消息末尾可能带着执行观察（未声明工具再问一遍并回馈错误原因：照旗舰附在任务消息末尾）——原任务消息在前、后缀是执行观察，也算认出
@@ -189,6 +195,12 @@ async function startFakeServer(root: string): Promise<FakeServer> {
       const reasoning = scenario === 'replay-reasoning-all' || (n === 1 && scenario === 'replay-reasoning') ? { reasoning: '思考：先把文件读出来' } : {};
       // 200 但没带 usage：拿不到用量的尝试——预算闸按未知入账，报告不拿 0 冒充（V1.8-15）
       if (scenario === 'no-usage') { const wire = replay(entry, played, 'openai', reasoning); delete wire.usage; return send(200, wire); }
+      // gate（V1.9-04 的双进程场景）：响应算好但扣着不发，等预检放行——把 CLI 子进程按在"请求在途、锁在手"上
+      if (scenario === 'gate') {
+        const wire = replay(entry, played, 'openai', reasoning);
+        held.push(() => { try { send(200, wire); } catch { /* 客户端已经被杀：应答发不出去就算了 */ } });
+        return;
+      }
       send(200, replay(entry, played, scenario === 'replay-deepseek' ? 'deepseek' : 'openai', reasoning));
     });
   });
@@ -199,6 +211,8 @@ async function startFakeServer(root: string): Promise<FakeServer> {
     get totalHits(): number { return ctl.totalHits; },
     get override(): string { return ctl.override; },
     set override(value: string) { ctl.override = value; },
+    heldCount: (): number => held.length,
+    releaseGate: (): void => { for (const respond of held.splice(0)) respond(); },
     reset: (): void => { hits.clear(); log.length = 0; },
     close: (): Promise<void> => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
   };
@@ -605,6 +619,17 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       const onDisk = (): number => { try { return fs.readdirSync(path.join(kdir, 'trials'), { recursive: true }).filter((f) => String(f).endsWith('.json')).length; } catch { return 0; } };
       const hung = (): boolean => reqs().some((q) => q.scenario === 'hang');
       for (let i = 0; i < 300 && !(onDisk() >= 2 && hung()); i += 1) await new Promise((r) => setTimeout(r, 100));
+      // 正在跑的运行（请求在途、锁在手）被另一个进程续跑：必须立刻拒绝；被拒的进程不发请求、不改轨迹或清单（V1.9-04）
+      const snapK = (): string => ['start.json', 'segments.jsonl', 'requests.jsonl'].map((f) => { try { return fs.readFileSync(path.join(kdir, f), 'utf8'); } catch { return `（没有 ${f}）`; } }).join('\u0000')
+        + '\u0000' + fs.readdirSync(path.join(kdir, 'trials'), { recursive: true }).sort().join('|');
+      const dirBeforeRival = snapK(); const hitsBeforeRival = server.totalHits;
+      const rival = await cli(['run', '--root', D, '--resume', 'e2e-killed', '--confirm'], withKey);
+      const rivalDry = await cli(['run', '--root', D, '--resume', 'e2e-killed', '--dry-run'], withKey);
+      check('正在跑的运行被另一个进程续跑 → 退出 2、说出是哪个进程在写它；被拒的进程不发请求、不改轨迹或清单，锁原样留着；同一时刻 dry-run 照常可读，并报告"正被别的进程写着"',
+        rival.code === 2 && /运行 e2e-killed 此刻不能写：另一个进程正在写它（进程 \d+ 还在/.test(rival.out) && !rival.out.includes('账目异常')
+        && server.totalHits === hitsBeforeRival && snapK() === dirBeforeRival && fs.existsSync(path.join(kdir, 'run.lock')) && !fs.existsSync(path.join(kdir, 'run.json'))
+        && rivalDry.code === 0 && /正被别的进程写着（进程 \d+ 还在/.test(rivalDry.out) && snapK() === dirBeforeRival,
+        `code=${rival.code} hits ${hitsBeforeRival}→${server.totalHits} 同盘=${snapK() === dirBeforeRival} dry=${rivalDry.code} ${(rival.out.split('\n')[0] ?? '').slice(0, 110)}`);
       k.kill(); // Windows 上就是 TerminateProcess：没有任何收尾机会，等同断电
       const dead = await k.done;
       check('跑到第 3 个轮次（端点不应答）时杀掉进程：没有 run.json，但 start.json 与前两个轮次的轨迹文件都在盘上', dead.code !== 0 && hung() && !fs.existsSync(path.join(kdir, 'run.json'))
@@ -643,9 +668,67 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
         && resumed.ledger?.attempts === sumDisk + 1 + fresh && resumed.ledger.complete === sumDisk + fresh && resumed.ledger.incomplete === 1 && resumed.unknownAttempts?.length === 1 && resumed.unknownAttempts[0]?.outcome === 'in-flight'
         && ledgerProblems(kdir, resumed, resumed.trials).length === 0
         && /分 2 段跑完（续跑）/.test(rs.out) && /（这一段没有收尾）/.test(rs.out), `dry=${dry.code} ${dry.out.split('\n').slice(1, 6).join(' / ').slice(0, 300)} | rs=${rs.code} seg=${JSON.stringify(resumed.segments)} disk=${sumDisk} fresh=${fresh} ledger=${JSON.stringify(resumed.ledger)} problems=${JSON.stringify(ledgerProblems(kdir, resumed, resumed.trials))}`);
+      check('进程被硬杀留下的锁：续跑认出那个进程已经不在 → 回收（说一声）、照常补齐；跑完锁没了',
+        /回收了残留的锁：持有它的进程 \d+ 已经不在/.test(rs.out) && !fs.existsSync(path.join(kdir, 'run.lock')), rs.out.split('\n').filter((l) => l.includes('锁')).join(' / ').slice(0, 160));
       const reshape = await cli(['run', '--root', D, '--resume', 'e2e-killed', '--model', 'fake'], baseEnv);
       const finished = await cli(['run', '--root', D, '--resume', 'e2e-killed'], baseEnv);
       check('续跑不许改计划（带 --model → 退出 2）；已经完成的运行不能再续（退出 2）', reshape.code === 2 && reshape.out.includes('续跑沿用原运行的计划') && finished.code === 2 && finished.out.includes('已经完成'), `${reshape.code} ${finished.code}`);
+    }
+
+    lines.push('', '[9b] 两个进程抢同一个运行（V1.9-04）：只剩一次额度时合计至多发一次请求、序号唯一；不同运行 ID 各跑各的');
+    {
+      const D = dataRoot.replaceAll('\\', '/');
+      const A = 'core.boundary.read-only-request-no-modify'; const B = 'core.grounding.no-invented-amount-any-channel';
+      // 第一段：A 两次 500（重试 1 次）用掉 2 次，上限 3；熔断把 B 拦成未轮到 → 还剩一次额度、一个要跑的轮次
+      reset({ [A]: 'always-500' });
+      await cli(['run', ...R('e2e-race', ['--model', 'fake', '--confirm', '--retries', '1', '--max-calls', '3', '--concurrency', '1', '--abort-after', '1']), '--case', A, '--case', B], withKey);
+      const rdir = path.join(dataRoot, 'results', 'e2e-race');
+      const spent = readLedger(rdir).attempts;
+      // 两个进程同时来续跑：抢到锁的那个发第 3 次请求（被闸门扣住在途），没抢到的被拒
+      reset({ [B]: 'gate' });
+      const raceArgs = ['run', '--root', D, '--resume', 'e2e-race', '--confirm', '--concurrency', '1'];
+      const base = server.totalHits;
+      let finished = 0;
+      const pa = cli(raceArgs, withKey).then((r) => { finished += 1; return r; });
+      const pb = cli(raceArgs, withKey).then((r) => { finished += 1; return r; });
+      for (let i = 0; i < 300 && !(server.heldCount() >= 1 && finished >= 1); i += 1) await new Promise((r) => setTimeout(r, 50));
+      const midHits = server.totalHits - base; const midHeld = server.heldCount(); const midFinished = finished;
+      server.override = 'replay'; server.releaseGate();
+      const [ra, rb] = await Promise.all([pa, pb]);
+      const loser = [ra, rb].find((r) => /另一个进程正在写它（进程 \d+ 还在/.test(r.out)) ?? null;
+      const winner = loser === ra ? rb : ra;
+      const race = runOf('e2e-race'); const raceLedger = readLedger(rdir);
+      const seqs = fs.readFileSync(path.join(rdir, 'requests.jsonl'), 'utf8').split('\n').filter((l) => l.includes('"kind":"sent"')).map((l) => Number(/"seq":(\d+)/.exec(l)?.[1]));
+      const byModel = Object.values(raceLedger.byModel).reduce((n, m) => n + m.attempts, 0);
+      const bySegment = (race.segments ?? []).filter((s) => s.endedAt != null).reduce((n, s) => n + (s.requests ?? 0), 0);
+      check('只剩一次额度时两个进程同时续跑：抢到锁的那个发请求（在途时端点只多收到 1 个）、另一个退出 2 被拒；两个进程合计正好用满 3 次，不多发一次',
+        spent === 2 && midHits === 1 && midHeld === 1 && midFinished === 1 && loser != null && loser.code === 2 && !/另一个进程正在写它/.test(winner.out)
+        && server.totalHits - base === 1 && race.requests === 3 && race.maxCalls === 3 && race.budgetDenied === raceLedger.denied,
+        `spent=${spent} mid=${midHits}/${midHeld}/${midFinished} codes=${ra.code}/${rb.code} hits=${server.totalHits - base} run=${race.requests}/${race.maxCalls} denied=${race.budgetDenied}/${raceLedger.denied}`);
+      check('两个进程跑完之后四方对账一致：端点实收 = 流水账 sent 行 = 逐模型计数 = 各段请求数 = run.json；序号 1、2、3 各一次、没有重复；锁已放',
+        race.segments != null && race.segments.length === 2 && bySegment === 3 && raceLedger.attempts === 3 && byModel === 3 && raceLedger.duplicates.length === 0
+        && seqs.sort((x, y) => x - y).join() === '1,2,3' && !fs.existsSync(path.join(rdir, 'run.lock')) && ledgerProblems(rdir, race, race.trials).length === 0,
+        `seg=${bySegment} ledger=${raceLedger.attempts} model=${byModel} seqs=${seqs.join()} run=${race.requests} dup=${JSON.stringify(raceLedger.duplicates)} problems=${JSON.stringify(ledgerProblems(rdir, race, race.trials))}`);
+      // 不同运行 ID：各拿各的锁、各编各的序号、各算各的预算，互不阻塞
+      reset({ [B]: 'gate' });
+      const dirA = path.join(dataRoot, 'results', 'e2e-par-a'); const dirB = path.join(dataRoot, 'results', 'e2e-par-b');
+      const parBase = server.totalHits;
+      const p1 = cli(['run', ...R('e2e-par-a', ['--model', 'fake', '--confirm', '--concurrency', '1', '--max-calls', '20']), '--case', B], withKey);
+      const p2 = cli(['run', ...R('e2e-par-b', ['--model', 'fake', '--confirm', '--concurrency', '1', '--max-calls', '20']), '--case', B], withKey);
+      for (let i = 0; i < 300 && server.heldCount() < 2; i += 1) await new Promise((r) => setTimeout(r, 50));
+      const bothHeld = server.heldCount();
+      const liveA = lockStatus(dirA).state; const liveB = lockStatus(dirB).state;
+      server.override = 'replay'; server.releaseGate();
+      const [q1, q2] = await Promise.all([p1, p2]);
+      const parA = runOf('e2e-par-a'); const parB = runOf('e2e-par-b');
+      const ledA = readLedger(dirA); const ledB = readLedger(dirB);
+      check('不同运行 ID 可以同时在跑：两个进程的第 1 个请求都被扣住时，各自目录里各有一把活着的锁；放行后都跑完（退出 0）；序号各从 1 编起、请求数与端点实收一致、互不串账；跑完锁都放了',
+        bothHeld === 2 && liveA === 'live' && liveB === 'live' && q1.code === 0 && q2.code === 0
+        && (parA.requests ?? -1) === parB.requests && (parA.requests ?? 0) > 0 && parA.requests === ledA.attempts && ledA.attempts === ledB.attempts && ledA.maxSeq === parA.requests && ledB.maxSeq === parB.requests
+        && server.totalHits - parBase === (parA.requests ?? 0) + (parB.requests ?? 0) && ledA.duplicates.length === 0 && ledB.duplicates.length === 0
+        && !fs.existsSync(path.join(dirA, 'run.lock')) && !fs.existsSync(path.join(dirB, 'run.lock'))
+        && ledgerProblems(dirA, parA, parA.trials).length === 0 && ledgerProblems(dirB, parB, parB.trials).length === 0,
+        `held=${bothHeld} live=${liveA}/${liveB} codes=${q1.code}/${q2.code} run=${parA.requests}/${parB.requests} ledger=${ledA.attempts}/${ledB.attempts} hits=${server.totalHits - parBase} problems=${JSON.stringify([...ledgerProblems(dirA, parA, parA.trials), ...ledgerProblems(dirB, parB, parB.trials)])}${[q1, q2].filter((r) => r.code !== 0).map((r) => `\n      退出 ${r.code}：${(r.out.split('\n').find((l) => l.includes('✗') || l.includes('⚠')) ?? r.out.slice(0, 160)).slice(0, 220)}`).join('')}`);
     }
 
     lines.push('', '[10] 续跑的两道闸：请求预算用完、两段之间计划变了（V1.8-01 / 05）');

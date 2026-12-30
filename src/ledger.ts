@@ -26,8 +26,9 @@ interface DeniedRec extends AttemptSlot, AttemptPos { kind: 'denied'; segment: s
 interface SkippedRec extends AttemptSlot, AttemptPos { kind: 'skipped'; segment: string; at: string; reason: string }
 export type LedgerRec = SentRec | ResultRec | DeniedRec | SkippedRec;
 
-/** 指向一次尝试的最小引用：说清"哪一次"——历史未知发生在哪个模型、哪一段、哪一轮次 */
-export interface AttemptRef { seq: number | null; segment: string; model: string; agent: string; caseId: string; trial: number; turn: number; attempt: number; outcome: AttemptOutcome | 'in-flight' | 'partial' | 'legacy' }
+/** 指向一次尝试的最小引用：说清"哪一次"——历史未知发生在哪个模型、哪一段、哪一轮次。
+ *  duplicate = 这一行 sent 的序号前面已经有过（两个进程同时给同一个运行记账）：请求确实发出去了，算一次、用量未知 */
+export interface AttemptRef { seq: number | null; segment: string; model: string; agent: string; caseId: string; trial: number; turn: number; attempt: number; outcome: AttemptOutcome | 'in-flight' | 'partial' | 'legacy' | 'duplicate' }
 
 export interface LedgerTally { attempts: number; unknown: number; denied: number; skipped: number }
 export interface SegmentTally { sent: number; denied: number; skipped: number }
@@ -37,11 +38,11 @@ export interface LedgerSummary {
   legacy: boolean;
   /** 文件里出现过的最大序号（新进程从它之后接着编） */
   maxSeq: number;
-  /** 发出去的尝试数：sent 行数，含发出后没有结果的、含被截断的 sent 半行 */
+  /** 发出去的尝试数：sent 行数，含发出后没有结果的、含被截断的 sent 半行、含序号重复的行 */
   attempts: number;
   /** 其中有结果行的 */
   complete: number;
-  /** 发出去了但没有结果（在途被硬杀），或结果行被截断 */
+  /** 发出去了但没有结果（在途被硬杀），或结果行被截断，或序号与前面的重复 */
   incomplete: AttemptRef[];
   /** 被截断的半行数（不算坏数据：硬杀的痕迹，照实报） */
   partialLines: number;
@@ -51,8 +52,10 @@ export interface LedgerSummary {
   denied: number;
   /** 退避等待中被叫停而取消的重试数（没有发出去） */
   skipped: number;
-  /** 用量未知的尝试：没报用量、失败响应、发出后没有结果 */
+  /** 用量未知的尝试：没报用量、失败响应、发出后没有结果、序号重复 */
   unknown: AttemptRef[];
+  /** 序号重复的 sent 行（V1.9-04）：哪个序号、一共出现几次。此前读账时 Map 按序号吞掉重复行——账面只计 1、模型计数却是 2 */
+  duplicates: Array<{ seq: number; count: number }>;
   /** 已知用量的逐条（哪个模型、多少）——费用按各模型自己的单价折算要用它 */
   usages: Array<{ model: string; usage: Usage }>;
   byModel: Record<string, LedgerTally>;
@@ -60,7 +63,9 @@ export interface LedgerSummary {
 }
 
 const MESSAGE_MAX = 160;
-const emptySummary = (): LedgerSummary => ({ legacy: true, maxSeq: 0, attempts: 0, complete: 0, incomplete: [], partialLines: 0, badLines: 0, denied: 0, skipped: 0, unknown: [], usages: [], byModel: {}, bySegment: {} });
+const emptySummary = (): LedgerSummary => ({ legacy: true, maxSeq: 0, attempts: 0, complete: 0, incomplete: [], partialLines: 0, badLines: 0, denied: 0, skipped: 0, unknown: [], duplicates: [], usages: [], byModel: {}, bySegment: {} });
+/** 序号重复的行数（每个重复的序号，出现几次就多算几减一行） */
+export const duplicateLines = (s: Pick<LedgerSummary, 'duplicates'>): number => s.duplicates.reduce((n, d) => n + d.count - 1, 0);
 const field = (line: string, name: string): string => new RegExp(`"${name}":"([^"]*)"`).exec(line)?.[1] ?? '';
 /** 半行里的数字字段：只有后面跟着逗号（字段写完了）才信——"seq":12 被截成 "seq":1 不能记到第 1 次尝试头上 */
 const numOf = (line: string, name: string): number | null => { const m = new RegExp(`"${name}":(-?\\d+),`).exec(line); return m?.[1] == null ? null : Number(m[1]); };
@@ -80,6 +85,8 @@ export function readLedger(dir: string): LedgerSummary {
   const s: LedgerSummary = { ...emptySummary(), legacy: false };
   const sent = new Map<number, SentRec>();
   const results = new Map<number, ResultRec>();
+  /** 序号重复的 sent 行（V1.9-04）：同一序号的第一行照常算，后面每一行各算一次发出、用量未知——不再被 Map 悄悄吞掉 */
+  const dupSent: SentRec[] = [];
   /** 被截断的 sent（或看不出是什么的半行）：算一次发出、结果不明 */
   const partialSent: Array<{ seq: number | null; slot: AttemptSlot; segment: string; pos: AttemptPos }> = [];
   /** 被截断的 result：它那次 sent 已经算过，只是结果不明 */
@@ -99,7 +106,7 @@ export function readLedger(dir: string): LedgerSummary {
     let rec: unknown = null;
     try { rec = JSON.parse(line); } catch { rec = null; }
     if (isKind(rec)) {
-      if (rec.kind === 'sent') { sent.set(rec.seq, rec); s.maxSeq = Math.max(s.maxSeq, rec.seq); }
+      if (rec.kind === 'sent') { s.maxSeq = Math.max(s.maxSeq, rec.seq); if (sent.has(rec.seq)) dupSent.push(rec); else sent.set(rec.seq, rec); }
       else if (rec.kind === 'result') { results.set(rec.seq, rec); s.maxSeq = Math.max(s.maxSeq, rec.seq); }
       else if (rec.kind === 'denied') s.denied += 1;
       else s.skipped += 1;
@@ -144,7 +151,16 @@ export function readLedger(dir: string): LedgerSummary {
     s.incomplete.push(ref);
     s.unknown.push(ref);
   }
-  s.attempts = sent.size + partialSent.length;
+  for (const d of dupSent) {
+    const ref = refOf(d, d.seq, 'duplicate');
+    s.incomplete.push(ref);
+    s.unknown.push(ref);
+  }
+  // 发出去的次数按行数算（含序号重复的行）：与逐模型、逐段的计数同一个口径
+  s.attempts = sent.size + partialSent.length + dupSent.length;
+  const dupCount = new Map<number, number>();
+  for (const d of dupSent) dupCount.set(d.seq, (dupCount.get(d.seq) ?? 1) + 1);
+  s.duplicates = [...dupCount].sort((a, b) => a[0] - b[0]).map(([seq, count]) => ({ seq, count }));
   for (const u of s.unknown) { const m = s.byModel[u.model]; if (m != null) m.unknown += 1; }
   const bySeq = (a: AttemptRef, b: AttemptRef): number => (a.seq ?? 0) - (b.seq ?? 0);
   s.incomplete.sort(bySeq);
@@ -152,13 +168,16 @@ export function readLedger(dir: string): LedgerSummary {
   return s;
 }
 
-/** 追加式写入器。一个进程一段用一个；序号从盘上已有的最大序号之后接着编（续跑不重复）。 */
+/** 追加式写入器。一个进程一段用一个；序号从盘上已有的最大序号之后接着编（续跑不重复）。
+ *  "只有一个进程在写"不再靠假设（V1.9-04）：每次记账之前核一遍盘上的字节数——多出来或少掉了，就是别的进程也在往这本账上写，当场报错、不再往下记。 */
 export class RequestLedger {
   private fd: number | null = null;
   private next = 1;
   /** 本进程这一段已经写过 result 行的序号（同一个序号只留一行） */
   private readonly written = new Set<number>();
   private readonly file: string;
+  /** 盘上这本账应当有多少字节：构造时已有的 + 本进程写出去的 */
+  private expected = 0;
   readonly dir: string;
   readonly segment: string;
   /** 本进程这一段落盘的 sent / denied / skipped 行数（收尾写 segments.jsonl 用；与读回来的一致） */
@@ -173,12 +192,15 @@ export class RequestLedger {
       // 上一个进程可能被硬杀截断在半行：序号接在它后面，先补一个换行，新行不会粘在坏行上
       this.next = readLedger(dir).maxSeq + 1;
       this.fd = fs.openSync(this.file, 'a');
-      if (prev !== '' && !prev.endsWith('\n')) fs.writeSync(this.fd, '\n', null, 'utf8');
+      const fix = prev !== '' && !prev.endsWith('\n');
+      if (fix) fs.writeSync(this.fd, '\n', null, 'utf8');
+      this.expected = Buffer.byteLength(prev) + (fix ? 1 : 0);
     } catch { /* 文件还不存在：第一次写的时候再开 */ }
   }
 
-  /** 发请求之前调用（预算已扣减之后）：返回这次尝试的序号 */
+  /** 发请求之前调用（预算已扣减之后）：返回这次尝试的序号。别的进程写过这本账就报错——手里的"下一个序号"已经不可信，不再分配 */
   sent(slot: AttemptSlot, pos: AttemptPos): number {
+    this.alone();
     const seq = this.next;
     this.next += 1;
     this.tally.sent += 1;
@@ -217,13 +239,23 @@ export class RequestLedger {
 
   private append(rec: LedgerRec): void {
     const line = `${JSON.stringify(rec)}\n`;
-    if (this.fd == null) {
-      // 文件还不存在：第一次写。同一个运行同一时刻只有一个进程在跑（结果目录不覆盖已有运行），直接追加即可
-      this.fd = fs.openSync(this.file, 'a');
-    }
-    fs.writeSync(this.fd, line, null, 'utf8');
+    const fd = this.alone();
+    fs.writeSync(fd, line, null, 'utf8');
+    this.expected += Buffer.byteLength(line);
+  }
+
+  /** 账本只有本进程在写吗：打开（还没有就建一个空的）并核对盘上的字节数——多出来或少掉了，都是别的进程写过的痕迹。返回打开的句柄 */
+  private alone(): number {
+    if (this.fd == null) this.fd = fs.openSync(this.file, 'a');
+    const fd = this.fd;
+    const size = fs.fstatSync(fd).size;
+    if (size !== this.expected) throw new Error(FOREIGN_WRITER(size, this.expected));
+    return fd;
   }
 }
+
+const FOREIGN_WRITER = (size: number, expected: number): string =>
+  `请求流水账被别的进程写过（盘上 ${size} 字节，本进程记的是 ${expected} 字节）——同一个运行同一时刻只许一个进程写，本进程不再往下记（序号会重复）`;
 
 /** 用量未知的占位：请求次数是准的，token 与费用无从入账 */
 export const UNKNOWN_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheHitTokens: 0, reasoningTokens: 0, unknown: true };
@@ -239,6 +271,8 @@ export function ledgerProblems(dir: string, run: { requests?: number; budgetDeni
   const s = readLedger(dir);
   if (s.legacy) return [];
   const problems: string[] = [];
+  // 序号重复：两个进程同时给这个运行记过账。明确报出来，不按 Map 吞掉后的数蒙混过去（V1.9-04）
+  if (s.duplicates.length > 0) problems.push(`请求流水账里有 ${duplicateLines(s)} 行的序号与前面的重复（${s.duplicates.map((d) => `第 ${d.seq} 号×${d.count}`).join('、')}）：两个进程同时给这个运行记过账——序号不再唯一；请求数按行数计，重复的那几行按用量未知计`);
   const fromTrials = trials.reduce((n, t) => n + (t.metrics?.requests ?? 0), 0);
   const legacyHistory = (run.segments ?? []).some((x) => x.legacyPrior === true);
   const conservative = Math.max(s.attempts, fromTrials);

@@ -5,7 +5,9 @@
 //   开跑先写 start.json（计划指纹与设置）→ 每跑完一个轮次立刻原子写它的轨迹文件 → 收尾才写 run.json / manifest.json。
 //   Ctrl+C / 熔断：不再发新的请求，没轮到的轮次记未定；进程被硬杀：读命令按轨迹文件重建，续跑接着补。
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { loadAgents, loadRegistry, loadSets } from './store.ts';
 import { parseAgent, parseCase, parseRegistry, registryProblems } from './schema.ts';
@@ -15,7 +17,7 @@ import { CallBudget, type CarrySpent } from './budget.ts';
 import { judge } from './judge.ts';
 import { costWithRates, loadPricing, usableRates, type Rates } from './pricing.ts';
 import { EVALSET_VERSION } from './config.ts';
-import { RequestLedger, UNKNOWN_USAGE, ledgerProblems, readLedger, type AttemptRef, type AttemptSlot, type LedgerSummary } from './ledger.ts';
+import { RequestLedger, UNKNOWN_USAGE, duplicateLines, ledgerProblems, readLedger, type AttemptRef, type AttemptSlot, type LedgerSummary } from './ledger.ts';
 import { sourceRevision } from './revision.ts';
 import type { Agent, CaseDef, ModelConfig, Observation, Rec, RunBudgets, RunHalt, RunLedger, RunPricing, RunRecord, RunScope, RunSegment, RunStatus, SourceRevision, TrialRow, Usage } from './types.ts';
 
@@ -415,7 +417,9 @@ export function ledgerFields(dir: string): Pick<RunRecord, 'ledger' | 'unknownAt
   const s = readLedger(dir);
   if (s.legacy) return {};
   return {
-    ledger: { attempts: s.attempts, complete: s.complete, incomplete: s.incomplete.length, partialLines: s.partialLines, badLines: s.badLines, denied: s.denied, skipped: s.skipped, unknown: s.unknown.length },
+    ledger: { attempts: s.attempts, complete: s.complete, incomplete: s.incomplete.length, partialLines: s.partialLines, badLines: s.badLines, denied: s.denied, skipped: s.skipped, unknown: s.unknown.length,
+      // 序号重复只在真出现时才写：没有这种事的运行，摘要的形状与以前一字不差
+      ...(s.duplicates.length > 0 ? { duplicates: duplicateLines(s) } : {}) },
     ...(s.unknown.length > 0 ? { unknownAttempts: s.unknown.slice(0, UNKNOWN_LIST_MAX).map(({ seq, segment, model, agent, caseId, trial, turn, attempt, outcome }) => ({ seq, segment, model, agent, caseId, trial, turn, attempt, outcome })) } : {}),
   };
 }
@@ -471,9 +475,11 @@ export function reserveRunId(root: string, base: string, explicit: boolean): str
   return id;
 }
 
-/** 原子落盘：先写临时文件再改名——读到一半的读者看到的要么是旧文件要么是完整新文件，不会是半个 JSON。 */
+/** 原子落盘：先写临时文件再改名——读到一半的读者看到的要么是旧文件要么是完整新文件，不会是半个 JSON。
+ *  临时文件名带进程号（V1.9-04）：results/latest.json 是所有运行共用的，两个运行同时收尾时固定的 .tmp 名会互相抢——
+ *  后一个改名时文件已经被前一个改走了，整个命令以出错收场（预检的"不同运行 ID 并行"一场抓到的）。 */
 export function writeJsonAtomic(file: string, data: unknown): void {
-  const tmp = `${file}.tmp`;
+  const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
   fs.renameSync(tmp, file);
 }
@@ -505,12 +511,31 @@ const rebuild = (root: string, stamp: PlanStamp): Plan => buildPlan(root, {
   models: stamp.models, agents: stamp.agents ?? 'all', repeat: stamp.repeat, caseIds: stamp.caseIds ?? undefined, retries: stamp.retries, includeExperimental: stamp.includeExperimental,
 });
 
-/** 开跑：建结果目录并写下 start.json。目录已存在就报错（不覆盖已有结果）。 */
-export function openRun(root: string, runId: string, start: StartRecord): string {
+/** 结果目录已经有人了（不覆盖已有结果）。单独一个类型：调用方据此知道"目录不是我的，不能回收" */
+export class RunExistsError extends Error {}
+
+/** 开跑：原子地占住结果目录（独占 mkdir——两个进程同时用同一个名字开跑，只成一个）并写下 start.json。
+ *  opts.lock（真实跑测与一次性落盘走这里）：先立锁再写开跑记录——目录建好到锁立起来之间没有空档，同一个 ID 的续跑要么看到没有 start.json（续不了），要么看到活着的锁（被拒）。
+ *  不给 opts.lock 的是自测在造夹具：只建目录、写记录。 */
+export function openRun(root: string, runId: string, start: StartRecord, opts: { lock?: boolean; env?: LockEnv } = {}): string {
   const dir = runDirOrThrow(root, runId);
-  if (fs.existsSync(dir)) throw new Error(`运行 ${runId} 已存在：不覆盖已有结果`);
-  fs.mkdirSync(path.join(dir, 'trials'), { recursive: true });
-  writeJsonAtomic(path.join(dir, 'start.json'), start);
+  fs.mkdirSync(path.join(root, 'results'), { recursive: true });
+  // 独占 mkdir：目录已经在（哪怕是别的进程刚建的空壳）就是 EEXIST——判断与创建之间没有空档
+  try { fs.mkdirSync(dir); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new RunExistsError(`运行 ${runId} 已存在：不覆盖已有结果`);
+    throw e;
+  }
+  if (opts.lock !== true) {
+    fs.mkdirSync(path.join(dir, 'trials'), { recursive: true });
+    writeJsonAtomic(path.join(dir, 'start.json'), start);
+    return dir;
+  }
+  const got = acquireRunLock(dir, runId, opts.env);
+  if (!got.ok) throw new Error(`运行 ${runId} 的结果目录刚建好就被别的进程拿住了写入权（${got.status.detail}）——换一个 --run 名字`);
+  try {
+    fs.mkdirSync(path.join(dir, 'trials'), { recursive: true });
+    writeJsonAtomic(path.join(dir, 'start.json'), start);
+  } catch (e) { releaseRunLock(dir, opts.env); throw e; }
   return dir;
 }
 
@@ -750,17 +775,22 @@ export function closeRun(root: string, runId: string, plan: Plan, outcome: RunOu
 export function persistRun(root: string, runId: string, plan: Plan, outcome: RunOutcome, input?: PlanInput, createdAt: string = new Date().toISOString(), pricing: RunPricing | null = null): RunRecord {
   const budgets: RunBudgets = { maxCalls: outcome.options.maxCalls, maxInputTokens: outcome.options.maxInputTokens, maxOutputTokens: outcome.options.maxOutputTokens, maxCost: outcome.options.maxCost };
   const dir = openRun(root, runId, { schemaVersion: 1, runId, createdAt, programVersion: EVALSET_VERSION, plan: stampOf(plan, input), plannedTrials: plan.trials, budgets,
-    concurrency: outcome.options.concurrency, timeoutMs: outcome.options.timeoutMs, abortAfter: outcome.abortAfter ?? 0, ...(pricing != null ? { pricing } : {}) });
-  appendSegment(dir, { startedAt: outcome.startedAt, endedAt: null, trials: 0, requests: 0 });
-  const trials = outcome.trials.map((t): TrialResult => (t.obs != null && t.row.file === '' ? { row: writeTrial(dir, t, outcome.endedAt, outcome.startedAt), obs: t.obs } : t));
-  appendSegment(dir, { startedAt: outcome.startedAt, endedAt: outcome.endedAt, trials: trials.filter((t) => t.row.file !== '').length, requests: outcome.requests });
-  return closeRun(root, runId, plan, { ...outcome, trials }, outcome.halt == null ? 'completed' : outcome.halt.reason, createdAt);
+    concurrency: outcome.options.concurrency, timeoutMs: outcome.options.timeoutMs, abortAfter: outcome.abortAfter ?? 0, ...(pricing != null ? { pricing } : {}) }, { lock: true });
+  try {
+    appendSegment(dir, { startedAt: outcome.startedAt, endedAt: null, trials: 0, requests: 0 });
+    const trials = outcome.trials.map((t): TrialResult => (t.obs != null && t.row.file === '' ? { row: writeTrial(dir, t, outcome.endedAt, outcome.startedAt), obs: t.obs } : t));
+    appendSegment(dir, { startedAt: outcome.startedAt, endedAt: outcome.endedAt, trials: trials.filter((t) => t.row.file !== '').length, requests: outcome.requests });
+    return closeRun(root, runId, plan, { ...outcome, trials }, outcome.halt == null ? 'completed' : outcome.halt.reason, createdAt);
+  } finally { releaseRunLock(dir); }
 }
 
 // ---------- 没收尾的运行：重建与续跑 ----------
 
 /** 没轮到的轮次的占位（未定·interrupted）：进程被硬杀后读命令重建时用 */
 const UNCLOSED = { reason: 'interrupted' as const, message: '这个轮次没有落盘：运行没有收尾（进程被硬杀、断电，或还在跑）' };
+/** 没收尾的运行：锁说明了"是还在跑，还是真的断了"（读命令只读，不拿锁） */
+const lockNote = (lock: LockStatus): string => lock.state === 'live' ? `；此刻${lock.lock != null ? `进程 ${lock.lock.pid} ` : ''}正在写它（${lock.detail}）`
+  : lock.state === 'stale' ? `；此刻没有进程在写它（${lock.detail}）` : lock.state === 'free' ? '' : `；有一把判不准的锁（${lock.detail}）`;
 
 /** 此前分段的请求数：有流水账按流水账（发出去了就算），并逐轮交叉核对（逐轮合计多于流水账 = 流水账少了行，异常，取保守的大数）。
  *  保守的大数还要算上 run.json 记的请求数与已收尾 / 已补记的分段记录：V1.8 之前的旧段发过的请求只在那些地方留痕——
@@ -817,7 +847,7 @@ export function recoverRun(root: string, runId: string): Recovered | null {
   const run: RunRecord = {
     schemaVersion: 1, runId, createdAt: start.createdAt, status: 'running', plannedTrials: planned,
     halt: { reason: 'interrupted', at: null,
-      message: `这次运行没有收尾（进程被硬杀、断电，或还在跑）：计划 ${planned} 个轮次，落盘 ${onDisk.length} 个${planProblem != null ? `；${planProblem}` : ''}${unreadable > 0 ? `；有 ${unreadable} 个轨迹文件读不出来` : ''}${problems.length > 0 ? `；账目异常：${problems.join('；')}` : ''}${ledger.incomplete.length > 0 ? `；有 ${ledger.incomplete.length} 次请求发出后没有结果（在途被中断，消耗未知）` : ''}` },
+      message: `这次运行没有收尾（进程被硬杀、断电，或还在跑）：计划 ${planned} 个轮次，落盘 ${onDisk.length} 个${planProblem != null ? `；${planProblem}` : ''}${unreadable > 0 ? `；有 ${unreadable} 个轨迹文件读不出来` : ''}${problems.length > 0 ? `；账目异常：${problems.join('；')}` : ''}${ledger.incomplete.length > 0 ? `；有 ${ledger.incomplete.length} 次请求发出后没有结果（在途被中断，消耗未知）` : ''}${lockNote(lockStatus(dir))}` },
     ...(segments.length > 0 ? { segments } : {}),
     repeat: start.plan.repeat, models: plan?.models.map((m) => m.id) ?? start.plan.models, agents: plan?.agents.map((a) => a.id) ?? uniq(onDisk.map((t) => t.row.agent)),
     trials: rows.map((t) => t.row), retries: start.plan.retries, maxCalls: start.budgets.maxCalls, budgets: start.budgets,
@@ -891,6 +921,8 @@ export interface ResumeSpent extends CarrySpent {
   trialRequests: number;
   /** 流水账与逐轮结果 / 分段记录交叉核对的出入；空 = 一致 */
   crossCheck: string[];
+  /** 流水账里序号重复的行数（两个进程同时给这个运行记过账）：大于 0 就不能续跑——序号不再唯一，账目不可信 */
+  duplicates: number;
 }
 
 /** 续跑前的准备：读 start.json、重建计划并核对指纹、找出还没跑的轮次、把此前的消耗算出来。
@@ -946,6 +978,7 @@ export function prepareResume(root: string, runId: string): ResumePlan | { error
       unknown: [...ledger.unknown, ...oldUnknown.map((t) => ({ seq: null, segment: '', model: t.row.model, agent: t.row.agent, caseId: t.row.caseId, trial: t.row.trial, turn: 0, attempt: 0, outcome: 'legacy' as const }))],
       legacyUnknown: legacyHistory,
       crossCheck: ledgerProblems(dir, { requests: recorded?.requests, budgetDenied: budgetDenied ?? undefined, segments }, onDisk.map((t) => t.row)),
+      duplicates: duplicateLines(ledger),
     };
   } else {
     // V1.8 之前的结果：没有请求流水账。用量按落盘轮次（已知 / 未知分开），未知的指向轮次（哪一段查不到）
@@ -955,7 +988,7 @@ export function prepareResume(root: string, runId: string): ResumePlan | { error
       requests, denied: budgetDenied ?? 0, trialRequests, ledger: false, deniedKnown: budgetDenied != null,
       usages: known.map((t) => ({ model: t.row.model, usage: { inputTokens: t.row.metrics.inputTokens, outputTokens: t.row.metrics.outputTokens, cacheHitTokens: t.row.metrics.cacheHitTokens, reasoningTokens: t.row.metrics.reasoningTokens } })),
       unknown: unknownRows.map((t) => ({ seq: null, segment: '', model: t.row.model, agent: t.row.agent, caseId: t.row.caseId, trial: t.row.trial, turn: 0, attempt: 0, outcome: 'legacy' })),
-      legacyUnknown: legacyHistory, crossCheck: [],
+      legacyUnknown: legacyHistory, crossCheck: [], duplicates: 0,
     };
   }
   return { runId, dir, start, plan, prior, toRun, onDisk: onDisk.length, redo: onDisk.length - prior.length, spent, segments };
@@ -998,6 +1031,143 @@ export function reclaimIfUntouched(dir: string, priorCount: number): boolean {
   if (priorCount > 0 || fs.existsSync(path.join(dir, 'start.json')) || readLedger(dir).attempts > 0 || readTrials(dir).results.length > 0) return false;
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch { return false; }
   return true;
+}
+
+/** 开跑失败后的回收（V1.8-11）：只有"确定是自己的、还没开始"的目录才回收。目录是别的进程刚抢建的不回收——
+ *  同名并发只成一个，输的那个一走来删赢的那个的目录就糟了（RunExistsError：独占 mkdir 没抢到）。返回是否回收了。 */
+export function reclaimFailedOpen(dir: string, e: unknown): boolean {
+  if (e instanceof RunExistsError || !fs.existsSync(dir)) return false;
+  return reclaimIfUntouched(dir, 0);
+}
+
+// ---------- 同一个运行的排他写入权（V1.9-04）----------
+
+/** 锁文件放在运行目录里：results/<runId>/run.lock。原子创建（O_EXCL）就是"拿到了"；没拿到就读出持有者，看它还在不在。
+ *  没有它的时候，两个进程同时 `run --resume` 同一个运行，各自读到"还剩一次额度"就各发一次，流水账各编一个 seq=1——账面只计 1、模型计数却是 2。 */
+export const LOCK_FILE = 'run.lock';
+/** 回收残留锁时要先立的那块"回收牌"：两个进程同时来回收，只许一个动手 */
+const RECLAIM_FILE = 'run.lock.reclaim';
+/** 锁文件在、内容却读不出来：这么久都没写完就当残留（写入是一次系统调用，活着的进程不会让空锁留这么久） */
+const UNREADABLE_STALE_MS = 60_000;
+
+export interface LockRecord {
+  schemaVersion: 1; runId: string; pid: number; host: string;
+  /** 拿锁的墙钟时刻（只给人看，不参与判断——改时钟不影响它） */
+  startedAt: string;
+  /** 拿锁时系统已经开机多少毫秒。开机时长只增不减、不受改时钟影响：比现在的大，就是上一次开机留下的 */
+  uptimeMs: number;
+  programVersion: string;
+}
+/** 判定一把锁要看的三样东西（纯判定，自测可以换掉） */
+export interface LockEnv { host: string; uptimeMs: number; isAlive: (pid: number) => boolean | null; imageOf: (pid: number) => string | null }
+export type LockState = 'free' | 'live' | 'stale' | 'foreign' | 'unreadable';
+export interface LockStatus { state: LockState; lock: LockRecord | null; detail: string }
+export type LockAcquire = { ok: true; reclaimed: LockRecord | null } | { ok: false; status: LockStatus };
+
+export const lockFileOf = (dir: string): string => path.join(dir, LOCK_FILE);
+
+const nodeImage = (): string => path.basename(process.execPath).toLowerCase();
+/** 进程还在吗：true / false；拿不准（权限不够等）给 null——调用方按"还在"处理 */
+const processAlive = (pid: number): boolean | null => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'ESRCH' ? false : null; }
+};
+/** 这个 PID 现在是什么程序（只取映像名）；查不到给 null。只在"PID 还在"时才会问到 */
+const processImage = (pid: number): string | null => {
+  try {
+    if (process.platform === 'win32') {
+      // CSV 一行："映像名","PID",…——第二列就是它，对不上就不认（tasklist 找不到进程时输出的是一句 INFO，不是 CSV）
+      const text = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true, timeout: 5000 }); // 无弹窗铁律
+      return new RegExp(`^"([^"]+)","${pid}",`, 'm').exec(text)?.[1]?.toLowerCase() ?? null;
+    }
+    return execFileSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', timeout: 5000 }).trim().split('\n')[0] || null;
+  } catch { return null; }
+};
+export const realLockEnv = (): LockEnv => ({ host: os.hostname(), uptimeMs: os.uptime() * 1000, isAlive: processAlive, imageOf: processImage });
+
+/** 判定一把锁是活的还是残留的。不碰盘——"进程还在吗 / 开机多久了 / 是什么映像"由 env 给。
+ *  只有三情况算残留（可以回收）：持有它的进程已经不在；它是上一次开机留下的；那个 PID 还在、但已经不是 node（编号被别的程序用上了）。
+ *  拿不准的一律按活的算——宁可拒绝，也不误回收活进程正写着的运行。 */
+export function judgeLock(lock: LockRecord, env: LockEnv): LockStatus {
+  if (lock.host !== env.host) return { state: 'foreign', lock, detail: `锁来自另一台机器（${lock.host}，进程 ${lock.pid}，始于 ${lock.startedAt}）——本机查不了那边的进程` };
+  const alive = env.isAlive(lock.pid);
+  if (alive === false) return { state: 'stale', lock, detail: `持有它的进程 ${lock.pid} 已经不在（始于 ${lock.startedAt}）` };
+  if (lock.uptimeMs > env.uptimeMs + 1000) return { state: 'stale', lock, detail: `它是上一次开机留下的（进程 ${lock.pid}，始于 ${lock.startedAt}）` };
+  if (alive === true) {
+    const image = env.imageOf(lock.pid);
+    if (image != null && image !== nodeImage()) return { state: 'stale', lock, detail: `PID ${lock.pid} 现在是 ${image}，不是 node——原来的进程早就退出了，编号被别的程序用上了` };
+  }
+  return { state: 'live', lock, detail: alive === null ? `查不了进程 ${lock.pid} 还在不在（始于 ${lock.startedAt}）——按还在算` : `进程 ${lock.pid} 还在（始于 ${lock.startedAt}）` };
+}
+
+const readLockAt = (file: string): { exists: boolean; rec: LockRecord | null; ageMs: number | null } => {
+  if (!fs.existsSync(file)) return { exists: false, rec: null, ageMs: null };
+  // 文件时刻先取：内容是空的 / 坏的更要靠它判断"是刚出现还是放很久了"
+  let ageMs: number | null = null;
+  try { ageMs = Date.now() - fs.statSync(file).mtimeMs; } catch { /* 读不到时刻就当不知道（按活的算） */ }
+  try {
+    const rec = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<LockRecord>;
+    const ok = rec != null && rec.schemaVersion === 1 && Number.isInteger(rec.pid) && typeof rec.host === 'string' && typeof rec.startedAt === 'string' && typeof rec.uptimeMs === 'number';
+    return { exists: true, rec: ok ? rec as LockRecord : null, ageMs };
+  } catch { return { exists: true, rec: null, ageMs }; }
+};
+const unreadableState = (ageMs: number | null): LockStatus => ageMs != null && ageMs > UNREADABLE_STALE_MS
+  ? { state: 'stale', lock: null, detail: '锁文件是空的或坏的，而且超过一分钟没动过——是没写完就死掉的残留' }
+  : { state: 'unreadable', lock: null, detail: '锁文件在，但内容读不出来（可能刚被建、正写着，或被截断）' };
+/** 这个运行此刻有没有人写着（只读的 dry-run、没收尾的重建与自测用）：不拿锁、不写盘 */
+export function lockStatus(dir: string, env: LockEnv = realLockEnv()): LockStatus {
+  const at = readLockAt(lockFileOf(dir));
+  return !at.exists ? { state: 'free', lock: null, detail: '' } : at.rec != null ? judgeLock(at.rec, env) : unreadableState(at.ageMs);
+}
+/** 被拒时给所有者看的一句话：谁来拒、为什么、怎么办 */
+export function lockRefusal(runId: string, status: LockStatus): string {
+  const base = `运行 ${runId} 此刻不能写`;
+  if (status.state === 'foreign') return `${base}：${status.detail}。确认那边已经不在跑，再删掉 results/${runId}/${LOCK_FILE} 重试`;
+  if (status.state === 'unreadable') return `${base}：${status.detail}。稍等再试；确认没有进程在跑这个运行之后，删掉 results/${runId}/${LOCK_FILE}`;
+  return `${base}：另一个进程正在写它（${status.detail}）——同一个运行同一时刻只许一个进程写。等它收尾再续跑；确认那个进程已经不在了，就删掉 results/${runId}/${LOCK_FILE} 再试`;
+}
+
+const createExclusive = (file: string, text: string): boolean => {
+  try { fs.writeFileSync(file, text, { encoding: 'utf8', flag: 'wx' }); return true; } catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false; throw e; }
+};
+
+/** 拿一个运行的排他写入权。拿到了 → 调用方在收尾（或出错封盘）之后必须 releaseRunLock。
+ *  别的活进程拿着、锁来自别的机器、内容读不出来 → 立刻拒绝，带上原因。
+ *  残留的锁（进程已经不在 / 上一次开机留下的 / PID 被别的程序用上了）→ 回收：回收本身也要排队——先原子地立一块回收牌，牌被活进程拿着就拒绝。 */
+export function acquireRunLock(dir: string, runId: string, env: LockEnv = realLockEnv()): LockAcquire {
+  const mine: LockRecord = { schemaVersion: 1, runId, pid: process.pid, host: env.host, startedAt: new Date().toISOString(), uptimeMs: env.uptimeMs, programVersion: EVALSET_VERSION };
+  const file = lockFileOf(dir);
+  if (createExclusive(file, JSON.stringify(mine))) return { ok: true, reclaimed: null };
+  const seen = lockStatus(dir, env);
+  if (seen.state !== 'stale') return { ok: false, status: seen };
+  const claim = path.join(dir, RECLAIM_FILE);
+  const takeClaim = (): LockStatus | null => {
+    const held = readLockAt(claim);
+    if (held.exists) {
+      const holder: LockStatus = held.rec != null ? judgeLock(held.rec, env) : unreadableState(held.ageMs);
+      if (holder.state !== 'stale') return { state: holder.state === 'unreadable' ? 'unreadable' : 'live', lock: holder.lock, detail: `另一个进程正在回收这个运行的残留锁（${holder.detail}）——稍等再试` };
+      try { fs.unlinkSync(claim); } catch { /* 被别人先拆了 */ }
+    }
+    return createExclusive(claim, JSON.stringify(mine)) ? null : { state: 'live', lock: null, detail: '另一个进程正在回收这个运行的残留锁——稍等再试' };
+  };
+  const blocked = takeClaim();
+  if (blocked != null) return { ok: false, status: blocked };
+  try {
+    // 拿着回收牌再看一眼：这期间别的进程可能已经回收并换上了新锁
+    const again = lockStatus(dir, env);
+    if (again.state === 'free') return createExclusive(file, JSON.stringify(mine)) ? { ok: true, reclaimed: null } : { ok: false, status: lockStatus(dir, env) };
+    if (again.state !== 'stale') return { ok: false, status: again };
+    try { fs.unlinkSync(file); } catch { /* 已经不在了 */ }
+    if (!createExclusive(file, JSON.stringify(mine))) return { ok: false, status: lockStatus(dir, env) };
+    return { ok: true, reclaimed: again.lock };
+  } finally { try { fs.unlinkSync(claim); } catch { /* 已经拆了 */ } }
+}
+
+/** 放锁：只删自己那一份（PID 与主机都对得上）——锁已经换了主人时不替别人删。没有锁文件就什么都不做。 */
+export function releaseRunLock(dir: string, env: LockEnv = realLockEnv()): void {
+  const at = readLockAt(lockFileOf(dir));
+  if (at.rec == null || at.rec.pid !== process.pid || at.rec.host !== env.host) return;
+  try { fs.unlinkSync(lockFileOf(dir)); } catch { /* 已经不在了 */ }
 }
 
 /** 续跑开段：先把上一段（被硬杀的那一段停在"开了没关"）幂等地关上——按流水账把它的实际数字补上——再开新的一段。

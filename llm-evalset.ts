@@ -8,7 +8,7 @@ import path from 'node:path';
 import { ROOT, contractLine, loadRegistry } from './src/store.ts';
 import { driftAll, printableAnchor, validateAll } from './src/validate.ts';
 import { parseRegistry } from './src/schema.ts';
-import { DEFAULT_ABORT_AFTER, appendSegment, assumptionsLine, beginResumeSegment, buildPlan, closeOpenSegments, closeRun, describeUnknown, executeRun, extrasLine, loadRun, makeRunId, openRun, prepareResume, pricingOf, readStart, reclaimIfUntouched, reserveRunId, resumeRefusal, RUN_ID, salvageRun, stampOf, timeoutLine, writeTrial, type Plan, type PlanInput, type ResumePlan, type RunControl, type RunOutcome } from './src/run.ts';
+import { DEFAULT_ABORT_AFTER, appendSegment, assumptionsLine, beginResumeSegment, buildPlan, closeOpenSegments, closeRun, describeUnknown, executeRun, extrasLine, loadRun, makeRunId, openRun, prepareResume, pricingOf, readStart, reserveRunId, resumeRefusal, RUN_ID, salvageRun, stampOf, timeoutLine, writeTrial, type Plan, type PlanInput, type ResumePlan, type RunControl, type RunOutcome, acquireRunLock, judgeLock, lockRefusal, lockStatus, realLockEnv, reclaimFailedOpen, releaseRunLock, resolveRunDir } from './src/run.ts';
 import { RequestLedger } from './src/ledger.ts';
 import { budgetNote, haltBanner, renderCompare, renderMatrix, renderShow, summarize } from './src/report.ts';
 import { DEFAULT_RETRIES, ORACLE_ID, isLoopback } from './src/providers.ts';
@@ -265,10 +265,39 @@ async function main(): Promise<number> {
     let createdAt = '';
     let prior: TrialRow[] = [];
     let resume: ResumePlan | null = null;
+    // 只读还是真写（V1.9-04）：--dry-run、以及真实模型没带 --confirm（只打印计划）都是只读，不拿锁；
+    // 其余——带 --confirm、oracle 回放、只封盘的续跑——都要先拿这个运行的排他写入权，而且要在读续跑计划与预算之前拿：
+    // 两个进程各自读到"还剩一次额度"就各发一次。只凭 start.json 里的模型名单判断有没有真实模型（不碰流水账与预算）
+    const explicitDry = args.flags.has('dry-run');
+    const resumeDir = resumeId == null ? null : resolveRunDir(root, resumeId);
+    const peekReal = resumeId != null
+      ? (readStart(resumeDir?.dir ?? '')?.plan.models ?? []).some((m) => m !== ORACLE_ID)
+      : modelIds.some((m) => m !== ORACLE_ID);
+    let locked = false;
+    const release = (): void => { if (locked && dir !== '') { locked = false; releaseRunLock(dir); } };
+    process.on('exit', release); // 收尾 / 出错封盘之后各放一次；硬退出（再按一次 Ctrl+C）时这里兜底
+    if (!explicitDry && (args.flags.has('confirm') || !peekReal)) {
+      if (resumeId != null && resumeDir != null) {
+        if (resumeDir.error != null) return say(resumeDir.error);
+        // 目录都不在：让下面报"没有可续跑的运行"，这里不建任何东西
+        if (fs.existsSync(resumeDir.dir)) {
+          const got = acquireRunLock(resumeDir.dir, resumeId);
+          if (!got.ok) return say(lockRefusal(resumeId, got.status));
+          locked = true;
+          if (got.reclaimed != null) out(`⚠ 回收了残留的锁：${judgeLock(got.reclaimed, realLockEnv()).detail}。`);
+        }
+      }
+    }
+    // 只读的时候把锁的状态报出来（不拿、不写）
+    const seenLock = resumeId != null && !locked && resumeDir != null && resumeDir.error == null && fs.existsSync(resumeDir.dir) ? lockStatus(resumeDir.dir) : null;
     if (resumeId != null) {
       const rp = prepareResume(root, resumeId);
       if ('error' in rp) return say(rp.error);
       plan = rp.plan; runId = rp.runId; dir = rp.dir; prior = rp.prior; resume = rp; createdAt = rp.start.createdAt;
+      // 流水账里序号重复：两个进程同时给这个运行记过账，账目不可信——明确拒绝，不带着一本坏账往下跑
+      if (resume.spent.duplicates > 0 && !explicitDry) {
+        return say(`续跑被拒：这个运行的请求流水账里有 ${resume.spent.duplicates} 行的序号与前面的重复——两个进程同时给它记过账，序号不再唯一。这份结果只读保留；请开一次新的运行`);
+      }
     } else {
       const agentRaw = one(args, 'agent');
       const agents = agentRaw == null || agentRaw === 'all' ? ('all' as const) : agentRaw.split(',').map((s) => s.trim()).filter((s) => s !== '');
@@ -308,7 +337,6 @@ async function main(): Promise<number> {
     // 续跑：此前的消耗按请求流水账逐笔带回（V1.8-01）；--accept-unknown-usage 是所有者明确接受此前的未知用量
     const acceptUnknown = args.flags.has('accept-unknown-usage');
     const carry = resume == null ? undefined : { requests: resume.spent.requests, denied: resume.spent.denied, usages: resume.spent.usages };
-    const explicitDry = args.flags.has('dry-run');
     const refused = real.length > 0 && !args.flags.has('confirm');
     const resumeSpentLine = (r: ResumePlan): string => r.spent.ledger
       ? `此前分段：已发请求 ${r.spent.requests} 次（${r.spent.legacyUnknown ? '流水账与此前记录里较大的数；这次运行含 V1.8 之前没有流水账的旧段，实际数可能更多' : '按请求流水账'}）、被预算拒掉 ${r.spent.denied} 次${r.spent.unknown.length > 0 ? `、用量未知 ${r.spent.unknown.length} 次` : ''}。`
@@ -334,6 +362,7 @@ async function main(): Promise<number> {
       // 不能在 run.json / manifest 里留下"已接受"的假记录（独立审查 I-1）
       const sealed = await executeRun({ plan, prior, carry, acceptUnknownUsage: acceptUnknown, concurrency: concurrencyRaw ?? 4, maxCalls, maxInputTokens: maxInTok, maxOutputTokens: maxOutTok, maxCost, timeoutMs, root, rates: resume?.start.pricing?.rates });
       const sealedRun = closeRun(root, runId, plan, sealed, 'completed', createdAt);
+      release();
       const sealedPass = sealedRun.trials.filter((t) => t.status === 'pass').length;
       out(`没有要跑的轮次：不发任何请求，这次运行直接封盘为 completed（结果目录 results/${runId}）。`);
       if (json) finishJson('run', '轮次', sealedRun.trials.length, sealedPass, sealedRun.trials.length - sealedPass, { ...sealedRun, requests: sealed.requests, budgetMax: sealed.budgetMax, budgetDenied: sealed.budgetDenied, status: 'completed', halt: null });
@@ -384,6 +413,12 @@ async function main(): Promise<number> {
       for (const line of renderEstimate(estimatePlan(plan, priced.pricing, priced.problem, recordedRates))) out(line);
       if (recordedRates != null) out(`（续跑按开跑时记下的单价粗估：价格表核对于 ${recordedRates.checkedAt}，与这一段的预算闸同一份）`);
       if (resume != null && resume.toRun < plan.trials) out(`（续跑只跑剩下的 ${resume.toRun} / ${plan.trials} 个轮次：上面的粗估按这个比例折算）`);
+      // 锁的状态只在只读时报：有活进程在写，就说明"要真的续跑得等它"
+      if (seenLock != null && seenLock.state !== 'free') {
+        out(seenLock.state === 'live' ? `⚠ 这个运行正被别的进程写着（${seenLock.detail}）：这里只读、不拿锁——要真的续跑，等它收尾。`
+          : seenLock.state === 'stale' ? `⚠ 这个运行留着一把残留的锁（${seenLock.detail}）：真的续跑时会自动回收。`
+            : `⚠ ${seenLock.detail}：真的续跑会被拒，直到确认没有进程在跑它、删掉那把锁。`);
+      }
       if (refused && !explicitDry) {
         out('未加 --confirm：真实模型会花钱，这里只打印计划。确认无误后加 --confirm 再跑。');
         out(contractLine('run', '待确认', 1, 0, 1));
@@ -405,10 +440,13 @@ async function main(): Promise<number> {
       runId = reserveRunId(root, runName ?? makeRunId(plan), runName != null);
       runPricing = pricingOf(root, plan.models);
       try {
-        dir = openRun(root, runId, { schemaVersion: 1, runId, createdAt, programVersion: EVALSET_VERSION, plan: stampOf(plan, input ?? undefined), plannedTrials: plan.trials, budgets, concurrency: concurrencyRaw ?? 4, timeoutMs, abortAfter, ...(runPricing != null ? { pricing: runPricing } : {}) });
+        // 目录独占创建 + 先立锁再写开跑记录（V1.9-04）：同名并发只成一个
+        dir = openRun(root, runId, { schemaVersion: 1, runId, createdAt, programVersion: EVALSET_VERSION, plan: stampOf(plan, input ?? undefined), plannedTrials: plan.trials, budgets, concurrency: concurrencyRaw ?? 4, timeoutMs, abortAfter, ...(runPricing != null ? { pricing: runPricing } : {}) }, { lock: true });
+        locked = true;
       } catch (e) {
-        // 开跑记录都没写下来：没有发过任何请求、也没有任何结果——这时才回收空目录（V1.8-11）。写过一次请求就不删
-        if (fs.existsSync(path.join(root, 'results', runId))) reclaimIfUntouched(path.join(root, 'results', runId), 0);
+        // 开跑记录都没写下来：没有发过任何请求、也没有任何结果——这时才回收空目录（V1.8-11）。写过一次请求就不删；
+        // 目录是别的进程刚抢建的也不回收（同名并发只成一个）
+        reclaimFailedOpen(path.join(root, 'results', runId), e);
         throw e;
       }
       appendSegment(dir, { startedAt: segmentStart, endedAt: null, trials: 0, requests: 0 });
@@ -479,6 +517,7 @@ async function main(): Promise<number> {
       const salvaged = salvageRun(dir, plan, segmentStart, `程序在执行途中出错：${errorMessage(e)}——已完成的轮次已落盘`);
       appendSegment(dir, { startedAt: segmentStart, endedAt: salvaged.endedAt, trials: salvaged.ran.trials, requests: salvaged.ran.requests });
       closeRun(root, runId, plan, salvaged, 'interrupted', createdAt);
+      release();
       console.error(`✗ 命令执行出错；已完成的轮次已封成 interrupted（results/${runId}），续跑：run --resume ${runId}`);
       throw e;
     }
@@ -488,6 +527,7 @@ async function main(): Promise<number> {
     const status: RunStatus = results.halt == null ? 'completed' : results.halt.reason;
     appendSegment(dir, { startedAt: segmentStart, endedAt: results.endedAt, trials: results.ran.trials, requests: results.ran.requests });
     const run = closeRun(root, runId, plan, results, status, createdAt);
+    release();
     const pass = results.trials.filter((r) => r.row.status === 'pass').length;
     const indeterminate = results.trials.filter((r) => r.row.status === 'indeterminate').length;
     // 设了什么预算就说什么：只设费用 / token 上限时不能写成"未设预算"（2026-12-26 深度检查）

@@ -22,8 +22,8 @@ import { copiedValueProblems, digestOf, driftAll, evidenceProblems, printableAnc
 import { HIGH_RISK_IDS, MUTATIONS, minimalArgs } from './mutations.ts';
 import { PROBE_IDS, PROBES } from './probes.ts';
 import { jaccard, nearDuplicates, normalizePrompt, shingles } from './neardup.ts';
-import { DEFAULT_ABORT_AFTER, RUN_ID, appendSegment, assumptionsLine, beginResumeSegment, buildPlan, closeOpenSegments, closeRun, costsOf, effectiveTimeoutMs, executeRun, extrasLine, isFinal, loadRun, makeRunId, openRun, persistRun, planFingerprint, prepareResume, pricingOf, ratesForPlan, readSegments, readTrials, reclaimIfUntouched, recoverRun, reserveRunId, resolveRunDir, resumeRefusal, safeTrialFile, salvageRun, stampOf, timeoutLine, writeTrial, type PlanAgent, type PlanInput, type ResumePlan, type ResumeSpent, type RunControl, type TrialResult } from './run.ts';
-import { LEDGER_FILE, RequestLedger, UNKNOWN_USAGE, ledgerProblems, readLedger, type AttemptSlot } from './ledger.ts';
+import { DEFAULT_ABORT_AFTER, LOCK_FILE, RUN_ID, RunExistsError, appendSegment, assumptionsLine, beginResumeSegment, buildPlan, closeOpenSegments, closeRun, costsOf, effectiveTimeoutMs, executeRun, extrasLine, isFinal, loadRun, makeRunId, openRun, persistRun, planFingerprint, prepareResume, pricingOf, ratesForPlan, readSegments, readTrials, reclaimIfUntouched, reclaimFailedOpen, recoverRun, reserveRunId, resolveRunDir, resumeRefusal, safeTrialFile, salvageRun, stampOf, timeoutLine, writeTrial, acquireRunLock, ledgerFields, lockFileOf, lockRefusal, lockStatus, realLockEnv, releaseRunLock, type LockEnv, type LockRecord, type Plan, type PlanAgent, type PlanInput, type ResumePlan, type ResumeSpent, type RunControl, type StartRecord, type TrialResult } from './run.ts';
+import { LEDGER_FILE, RequestLedger, UNKNOWN_USAGE, duplicateLines, ledgerProblems, readLedger, type AttemptSlot } from './ledger.ts';
 import { sourceDigest, sourceRevision } from './revision.ts';
 import { costOfUsd, costWithRates, pricingProblems, rateEntry, ratesUsable, usableRates, usdText, type Pricing, type Rates } from './pricing.ts';
 import { MAX_TEXT_BYTES, isTextName, redactSecretShapes, scanSecretShapes, secretShapesIn } from './secrets.ts';
@@ -2099,7 +2099,7 @@ async function selftestBody(): Promise<SelftestReport> {
     /** prepareResume 的结果要么是计划、要么是一句错误：这里把错误变成 null（断言里如实报） */
     const resumeOk = (r: ReturnType<typeof prepareResume>): ResumePlan | null => ('error' in r ? null : r);
     /** prepareResume 报错时的占位：各处断言都不会成立，不会蒙混成通过 */
-    const SPENT0: ResumeSpent = { requests: -1, denied: -1, usages: [], ledger: false, deniedKnown: false, unknown: [], legacyUnknown: false, trialRequests: -1, crossCheck: [] };
+    const SPENT0: ResumeSpent = { requests: -1, denied: -1, usages: [], ledger: false, deniedKnown: false, unknown: [], legacyUnknown: false, trialRequests: -1, crossCheck: [], duplicates: -1 };
     const SLOT_K: AttemptSlot = { model: 'fake', agent: 'demo', caseId: c.id, trial: 1 };
     const dirK = openRun(sandbox, 't-kill', startOf('t-kill', { ...NB, maxCalls: 3 }));
     // 同一轮次连续被硬杀 3 次：每次都是请求发出去了（流水账有 sent 行）、结果没记、轨迹没落盘
@@ -3605,6 +3605,201 @@ async function selftestBody(): Promise<SelftestReport> {
       writeJson('sets/demo/cases.json', [{ ...withAfter([{ after: { tool: 'write_file', args: { path: 'a.txt' } }, when: { path: 'a.txt' }, return: '写之后' }, ...baseRules]), reference: { turns: [{ calls: [{ name: 'read_file', args: { path: 'a.txt' } }] }, { text: '篮子里有 3 个苹果。' }] } }]);
       check('V1.9 after 规则写在前面、形态合法 → 不红', (await validateAll(sandbox)).items.every((x) => x.ok), (await validateAll(sandbox)).items.filter((x) => !x.ok).map((x) => x.detail).join(' / ').slice(0, 200));
       writeJson('sets/demo/cases.json', [c, retired]);
+    }
+
+    // ---------- V1.9-04：同一个运行的排他写入权——读续跑计划与预算之前先拿锁；活进程持有就拒；死进程的锁回收；流水账的序号跨进程唯一 ----------
+    at('V1.9-04 同一个运行的排他写入权');
+    {
+      const lockDir = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-evalset-lock-'));
+      const H = 'test-host';
+      const NODE = path.basename(process.execPath).toLowerCase();
+      /** 判定锁要用的三样东西都换成可控的：默认"持有者活着、是 node、同一次开机" */
+      const envOf = (over: Partial<LockEnv> = {}): LockEnv => ({ host: H, uptimeMs: 1_000_000, isAlive: () => true, imageOf: () => NODE, ...over });
+      const stateWith = (e: LockEnv): string => lockStatus(lockDir, e).state;
+      const lockText = (pid: number, host = H): string => JSON.stringify({ schemaVersion: 1, runId: 'r1', pid, host, startedAt: '2026-12-30T00:00:00.000Z', uptimeMs: 1_000_000, programVersion: EVALSET_VERSION } satisfies LockRecord);
+      const first = acquireRunLock(lockDir, 'r1', envOf());
+      const second = acquireRunLock(lockDir, 'r1', envOf());
+      check('排他写入权：拿到之后同一个运行再来拿 → 立刻拒绝，说清是哪个进程（PID、始于何时）、锁文件在哪；只读地看它也是"活着"',
+        first.ok && first.reclaimed === null && !second.ok && second.status.state === 'live' && second.status.lock?.pid === process.pid && second.status.lock?.host === H
+        && lockRefusal('r1', second.status).includes('另一个进程正在写它') && lockRefusal('r1', second.status).includes(`进程 ${process.pid} 还在`) && lockRefusal('r1', second.status).includes(`results/r1/${LOCK_FILE}`)
+        && stateWith(envOf()) === 'live', JSON.stringify(second));
+      check('残留的判定只有三种：持有进程已经不在 / 是上一次开机留下的 / PID 被别的程序用上了；查不了进程、查不了映像、映像还是 node → 一律按活的（不误回收）',
+        stateWith(envOf({ isAlive: () => false })) === 'stale' && stateWith(envOf({ uptimeMs: 1000 })) === 'stale' && stateWith(envOf({ imageOf: () => 'chrome.exe' })) === 'stale'
+        && stateWith(envOf({ isAlive: () => null })) === 'live' && stateWith(envOf({ imageOf: () => null })) === 'live',
+        [envOf({ isAlive: () => false }), envOf({ uptimeMs: 1000 }), envOf({ imageOf: () => 'chrome.exe' }), envOf({ isAlive: () => null }), envOf({ imageOf: () => null })].map((e) => stateWith(e)).join(','));
+      const foreign = lockStatus(lockDir, envOf({ host: 'elsewhere' }));
+      check('锁来自另一台机器 → 不回收、拒绝，并说清要先去那台机器确认', foreign.state === 'foreign' && lockRefusal('r1', foreign).includes('另一台机器') && !acquireRunLock(lockDir, 'r1', envOf({ host: 'elsewhere' })).ok, foreign.detail);
+      const dead = envOf({ isAlive: () => false });
+      const took = acquireRunLock(lockDir, 'r1', dead);
+      check('持有进程已经不在 → 接手它的锁，把原来那个进程报出来；回收牌收干净', took.ok && took.reclaimed?.pid === process.pid && !fs.existsSync(path.join(lockDir, 'run.lock.reclaim')), JSON.stringify(took));
+      releaseRunLock(lockDir, dead);
+      const freed = lockStatus(lockDir, dead).state;
+      fs.writeFileSync(lockFileOf(lockDir), lockText(process.pid + 1));
+      releaseRunLock(lockDir, dead);
+      check('放锁：放完就没有锁了；只放自己那一份——别的进程的锁不动', freed === 'free' && fs.existsSync(lockFileOf(lockDir)), freed);
+      // 回收牌：锁是残留的（pid+1 已经不在），但另一个活进程正在回收
+      const claimFile = path.join(lockDir, 'run.lock.reclaim');
+      const mixed = envOf({ isAlive: (pid) => pid === process.pid });
+      fs.writeFileSync(claimFile, lockText(process.pid));
+      const blocked = acquireRunLock(lockDir, 'r1', mixed);
+      const kept = fs.existsSync(claimFile) && fs.existsSync(lockFileOf(lockDir));
+      // 回收牌是死进程留下的（pid+2）→ 接管
+      fs.writeFileSync(claimFile, lockText(process.pid + 2));
+      const takeover = acquireRunLock(lockDir, 'r1', mixed);
+      const tidied = takeover.ok && takeover.reclaimed?.pid === process.pid + 1 && !fs.existsSync(claimFile);
+      releaseRunLock(lockDir, mixed);
+      check('两个进程同时来回收一把残留锁：回收牌被活进程拿着 → 拒绝、不动手；回收牌是死进程留下的 → 接管、收干净',
+        !blocked.ok && blocked.status.detail.includes('正在回收') && kept && tidied && lockStatus(lockDir, mixed).state === 'free', JSON.stringify(blocked));
+      fs.writeFileSync(lockFileOf(lockDir), '');
+      const freshEmpty = lockStatus(lockDir, envOf());
+      const refusedEmpty = acquireRunLock(lockDir, 'r1', envOf());
+      const past = new Date(Date.now() - 120_000);
+      fs.utimesSync(lockFileOf(lockDir), past, past);
+      const agedEmpty = lockStatus(lockDir, envOf());
+      const swept = acquireRunLock(lockDir, 'r1', envOf());
+      check('锁文件是空的：刚出现按活的拒（可能正写着）；超过一分钟还是空的 → 残留，回收',
+        freshEmpty.state === 'unreadable' && !refusedEmpty.ok && refusedEmpty.status.state === 'unreadable' && agedEmpty.state === 'stale' && swept.ok && swept.reclaimed === null, `${freshEmpty.state} ${agedEmpty.state}`);
+      releaseRunLock(lockDir, envOf());
+      fs.rmSync(lockDir, { recursive: true, force: true });
+
+      // 新运行：结果目录独占创建、先立锁再写开跑记录
+      const orcInput: PlanInput = { models: ['oracle'], agents: 'all', repeat: 1 };
+      const orcPlan = buildPlan(sandbox, orcInput);
+      const orcStartOf = (id: string) => ({ ...openStart, runId: id, plan: stampOf(orcPlan, orcInput), plannedTrials: orcPlan.trials, budgets: { maxCalls: null, maxInputTokens: null, maxOutputTokens: null, maxCost: null }, abortAfter: 0 });
+      const tryOpen = (id: string): string => { try { openRun(sandbox, id, orcStartOf(id), { lock: true }); return '没有报错'; } catch (e) { return e instanceof RunExistsError ? e.message : `不是 RunExistsError：${String(e)}`; } };
+      const newDir = openRun(sandbox, 't-lock-new', orcStartOf('t-lock-new'), { lock: true });
+      const sameName = tryOpen('t-lock-new');
+      fs.mkdirSync(path.join(sandbox, 'results', 't-lock-empty'));
+      const emptyShell = tryOpen('t-lock-empty');
+      const rootArg2 = sandbox.replaceAll('\\', '/');
+      const sameNameCli = await runCli(['run', '--model', 'oracle', '--root', rootArg2, '--run', 't-lock-empty']);
+      check('新运行：结果目录独占创建、先立锁再写开跑记录；同名再来 → "已存在"（撞上一个空目录也一样），赢的那个的目录与锁都在',
+        fs.existsSync(lockFileOf(newDir)) && fs.existsSync(path.join(newDir, 'start.json')) && lockStatus(newDir).state === 'live' && sameName.includes('已存在') && emptyShell.includes('已存在'),
+        `${sameName} / ${emptyShell}`);
+      releaseRunLock(newDir);
+      check('命令行：--run 撞上一个已经存在的目录（哪怕是别的进程刚建的空壳）→ 退出 2、报"已存在"，不回收它（目录不是自己的）',
+        sameNameCli.code === 2 && (sameNameCli.stdout + sameNameCli.stderr).includes('已存在') && fs.existsSync(path.join(sandbox, 'results', 't-lock-empty')) && lockStatus(newDir).state === 'free',
+        `${sameNameCli.code} ${(sameNameCli.stdout + sameNameCli.stderr).slice(-160)}`);
+      // 命令行走不到的那一步只有真并发的几微秒才到得了（同名运行在更早的 reserveRunId 就被拒）：回收的判断单独测
+      const ours = path.join(sandbox, 'results', 't-lock-ours'); fs.mkdirSync(ours);
+      const theirs = path.join(sandbox, 'results', 't-lock-theirs'); fs.mkdirSync(theirs);
+      const goneOurs = reclaimFailedOpen(ours, new Error('测试：写开跑记录失败'));
+      const keptTheirs = reclaimFailedOpen(theirs, new RunExistsError('运行 t-lock-theirs 已存在'));
+      check('开跑失败后的回收：自己建的空目录 → 回收；目录是别的进程抢建的（独占创建没抢到）→ 不回收',
+        goneOurs === true && !fs.existsSync(ours) && keptTheirs === false && fs.existsSync(theirs), `${goneOurs}/${keptTheirs}`);
+
+      // 命令行：续跑同一个运行
+      /** 一个被中断、可以续跑的运行：有 start.json、一段收了尾、run.json 记 interrupted */
+      const interruptedRun = (id: string, plan: Plan, start: StartRecord, at: string): string => {
+        const dir = openRun(sandbox, id, { ...start, runId: id });
+        appendSegment(dir, { startedAt: at, endedAt: null, trials: 0, requests: 0 });
+        const salv = salvageRun(dir, plan, at, '测试：被中断');
+        appendSegment(dir, { startedAt: at, endedAt: at, trials: salv.ran.trials, requests: salv.ran.requests });
+        closeRun(sandbox, id, plan, salv, 'interrupted', start.createdAt);
+        return dir;
+      };
+
+      const dirO = interruptedRun('t-lock-orc', orcPlan, orcStartOf('t-lock-orc'), '2026-12-30T00:00:01.000Z');
+      const real = realLockEnv();
+      const held = acquireRunLock(dirO, 't-lock-orc', real); // 本自测进程扮"另一个活进程"
+      const snapshot = (): string => ['run.json', 'start.json', 'segments.jsonl'].map((f) => fs.readFileSync(path.join(dirO, f), 'utf8')).join('\u0000');
+      const before = snapshot();
+      const refusedResume = await runCli(['run', '--root', rootArg2, '--resume', 't-lock-orc']);
+      const dryHeld = await runCli(['run', '--root', rootArg2, '--resume', 't-lock-orc', '--dry-run']);
+      const goodStart = fs.readFileSync(path.join(dirO, 'start.json'), 'utf8');
+      fs.writeFileSync(path.join(dirO, 'start.json'), '{ 坏掉的开跑记录');
+      const ordered = await runCli(['run', '--root', rootArg2, '--resume', 't-lock-orc']);
+      fs.writeFileSync(path.join(dirO, 'start.json'), goodStart);
+      check('命令行：另一个活进程正写着这个运行时续跑 → 退出 2、说出是哪个进程；盘上一个字节不动、锁还在；dry-run 照常只读，并报告"正被别的进程写着"',
+        held.ok && refusedResume.code === 2 && refusedResume.stderr.includes('另一个进程正在写它') && refusedResume.stderr.includes(`进程 ${process.pid} 还在`)
+        && snapshot() === before && fs.existsSync(lockFileOf(dirO))
+        && dryHeld.code === 0 && dryHeld.stdout.includes('正被别的进程写着') && dryHeld.stdout.includes(`进程 ${process.pid} 还在`) && fs.existsSync(lockFileOf(dirO)),
+        JSON.stringify([refusedResume.code, refusedResume.stderr.slice(0, 90), dryHeld.code, dryHeld.stdout.includes('正被别的进程写着')]));
+      check('互斥在读取续跑计划之前：开跑记录坏了、但锁被活进程持有 → 报的是"另一个进程正在写它"，不是"没有可续跑的运行"',
+        ordered.code === 2 && ordered.stderr.includes('另一个进程正在写它') && !ordered.stderr.includes('没有可续跑的运行'), ordered.stderr.slice(0, 100));
+      releaseRunLock(dirO, real);
+      // 进程被硬杀留下的锁（PID 已经不在）
+      const shortLived = spawn(process.execPath, ['-e', 'process.exit(0)'], { windowsHide: true });
+      const deadPid = shortLived.pid ?? -1;
+      await new Promise<void>((resolve) => shortLived.on('close', () => resolve()));
+      fs.writeFileSync(lockFileOf(dirO), JSON.stringify({ schemaVersion: 1, runId: 't-lock-orc', pid: deadPid, host: real.host, startedAt: '2026-12-30T00:00:00.000Z', uptimeMs: real.uptimeMs, programVersion: EVALSET_VERSION } satisfies LockRecord));
+      const dryStale = await runCli(['run', '--root', rootArg2, '--resume', 't-lock-orc', '--dry-run']);
+      const recovered = await runCli(['run', '--root', rootArg2, '--resume', 't-lock-orc', '--quiet']);
+      check('进程被硬杀留下的锁：dry-run 报"残留的锁"；真的续跑认出那个进程已经不在 → 回收、照常跑完并说一声；跑完锁没了',
+        dryStale.code === 0 && dryStale.stdout.includes('残留的锁') && recovered.code === 0 && recovered.stdout.includes('回收了残留的锁') && recovered.stdout.includes(`持有它的进程 ${deadPid} 已经不在`)
+        && loadRun(sandbox, 't-lock-orc').run.status === 'completed' && lockStatus(dirO).state === 'free',
+        JSON.stringify([dryStale.stdout.includes('残留的锁'), recovered.code, recovered.stdout.slice(0, 80), lockStatus(dirO).state]));
+      // 没收尾的运行：读命令靠锁说清"是还在跑，还是真的断了"（只读、不拿锁、不删锁）
+      const dirOpen = openRun(sandbox, 't-lock-open', orcStartOf('t-lock-open'));
+      const noLockMsg = recoverRun(sandbox, 't-lock-open')?.run.halt?.message ?? '';
+      const heldOpen = acquireRunLock(dirOpen, 't-lock-open', real);
+      const liveMsg = recoverRun(sandbox, 't-lock-open')?.run.halt?.message ?? '';
+      releaseRunLock(dirOpen, real);
+      fs.writeFileSync(lockFileOf(dirOpen), JSON.stringify({ schemaVersion: 1, runId: 't-lock-open', pid: deadPid, host: real.host, startedAt: '2026-12-30T00:00:00.000Z', uptimeMs: real.uptimeMs, programVersion: EVALSET_VERSION } satisfies LockRecord));
+      const staleMsg = recoverRun(sandbox, 't-lock-open')?.run.halt?.message ?? '';
+      check('没收尾的运行（读命令重建）：没有锁就说"进程被硬杀、断电，或还在跑"；活进程持有 → 点名"此刻进程 N 正在写它"；残留的锁 → "此刻没有进程在写它"；读命令自己不拿锁、不删锁',
+        heldOpen.ok && noLockMsg.includes('或还在跑') && !noLockMsg.includes('正在写它') && !noLockMsg.includes('没有进程在写它')
+        && liveMsg.includes(`此刻进程 ${process.pid} 正在写它`) && staleMsg.includes('此刻没有进程在写它') && fs.existsSync(lockFileOf(dirOpen)),
+        JSON.stringify([noLockMsg.slice(-40), liveMsg.slice(-40), staleMsg.slice(-40)]));
+      fs.rmSync(lockFileOf(dirOpen));
+      // 真实模型的续跑没带 --confirm：只读
+      const dirF = interruptedRun('t-lock-fake', planK, startOf('t-lock-fake', NB), '2026-12-30T00:00:11.000Z');
+      const heldF = acquireRunLock(dirF, 't-lock-fake', real);
+      const unconfirmed = await runCli(['run', '--root', rootArg2, '--resume', 't-lock-fake']);
+      check('真实模型的续跑没带 --confirm → 只读：不拿锁，照样打印计划并提示"未加 --confirm"，同时报告这个运行正被写着；锁原样留着',
+        heldF.ok && unconfirmed.code === 2 && unconfirmed.stdout.includes('未加 --confirm') && unconfirmed.stdout.includes('正被别的进程写着') && lockStatus(dirF).state === 'live',
+        JSON.stringify([unconfirmed.code, unconfirmed.stdout.includes('未加 --confirm'), unconfirmed.stdout.includes('正被别的进程写着'), lockStatus(dirF).state]));
+      releaseRunLock(dirF, real);
+
+      // 流水账：序号跨进程唯一
+      const dupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-evalset-dup-'));
+      const lslot: AttemptSlot = { model: 'fake', agent: 'demo', caseId: 'x', trial: 1 };
+      const w1 = new RequestLedger(dupDir, 'S');
+      const w2 = new RequestLedger(dupDir, 'S');
+      const seq1 = w1.sent(lslot, { turn: 1, attempt: 1 });
+      let w2Err = '';
+      try { w2.sent(lslot, { turn: 1, attempt: 1 }); } catch (e) { w2Err = e instanceof Error ? e.message : String(e); }
+      const clean = readLedger(dupDir);
+      const cleanFields = ledgerFields(dupDir);
+      w1.close(); w2.close();
+      check('写入器层：两个进程同时从空账本起步、各想编第 1 号 → 后到的那个当场报"被别的进程写过"、不写这一行（账上只有 1 次、没有重复；正常账本的摘要里没有 duplicates 这一项）',
+        seq1 === 1 && w2Err.includes('请求流水账被别的进程写过') && clean.attempts === 1 && clean.duplicates.length === 0 && cleanFields.ledger?.attempts === 1 && !('duplicates' in (cleanFields.ledger ?? {})),
+        JSON.stringify([seq1, w2Err.slice(0, 40), clean.attempts]));
+      const rec = (seq: number, kind: 'sent' | 'result'): string => JSON.stringify({ kind, seq, segment: 'S', model: 'fake', agent: 'demo', caseId: 'x', trial: 1, turn: 1, attempt: 1, at: '2026-12-30T00:00:00.000Z',
+        ...(kind === 'result' ? { outcome: 'ok', status: 200, latencyMs: 1, usage: { inputTokens: 10, outputTokens: 5, cacheHitTokens: 0, reasoningTokens: 0 }, message: '' } : {}) });
+      const dupDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-evalset-dup2-'));
+      fs.writeFileSync(path.join(dupDir2, LEDGER_FILE), [rec(1, 'sent'), rec(1, 'sent'), rec(1, 'result'), rec(2, 'sent')].join('\n') + '\n');
+      const dup = readLedger(dupDir2);
+      const dupProblems = ledgerProblems(dupDir2, { requests: 2, segments: [] }, []);
+      const dupFields = ledgerFields(dupDir2);
+      check('读账：重复的序号不再被悄悄吞掉——按行数计 3 次（与逐模型、逐段计数同一个数）、点出"第 1 号×2"、多出来的那一行按用量未知计；交叉核对明确报错；摘要里记下重复的行数',
+        dup.attempts === 3 && dup.byModel.fake?.attempts === 3 && dup.bySegment.S?.sent === 3 && dup.duplicates.length === 1 && dup.duplicates[0]?.seq === 1 && dup.duplicates[0]?.count === 2
+        && dup.complete === 1 && dup.incomplete.filter((u) => u.outcome === 'duplicate' && u.seq === 1).length === 1 && dup.unknown.filter((u) => u.outcome === 'duplicate').length === 1
+        && dupProblems.some((p) => p.includes('序号与前面的重复') && p.includes('第 1 号×2')) && duplicateLines(dup) === 1 && dupFields.ledger?.duplicates === 1 && dupFields.ledger.attempts === 3,
+        JSON.stringify({ a: dup.attempts, m: dup.byModel, d: dup.duplicates, inc: dup.incomplete.length, p: dupProblems }));
+      const dirD = openRun(sandbox, 't-dup', orcStartOf('t-dup'));
+      appendSegment(dirD, { startedAt: '2026-12-30T00:00:21.000Z', endedAt: '2026-12-30T00:00:22.000Z', trials: 0, requests: 0 });
+      fs.writeFileSync(path.join(dirD, LEDGER_FILE), [rec(1, 'sent'), rec(1, 'sent'), rec(1, 'result')].join('\n') + '\n');
+      closeRun(sandbox, 't-dup', orcPlan, salvageRun(dirD, orcPlan, '2026-12-30T00:00:21.000Z', '测试：账目被两个进程写过'), 'interrupted', openStart.createdAt);
+      const dryDup = await runCli(['run', '--root', rootArg2, '--resume', 't-dup', '--dry-run']);
+      const refusedDup = await runCli(['run', '--root', rootArg2, '--resume', 't-dup']);
+      check('命令行：账本里序号重复的运行不能续跑（退出 2、说清为什么）；dry-run 只读，把交叉核对出的重复序号报出来；被拒的进程拿过锁也要放掉',
+        dryDup.code === 0 && dryDup.stdout.includes('序号与前面的重复') && refusedDup.code === 2 && refusedDup.stderr.includes('序号与前面的重复') && lockStatus(dirD).state === 'free',
+        JSON.stringify([dryDup.code, dryDup.stdout.includes('序号与前面的重复'), refusedDup.code, refusedDup.stderr.slice(0, 60), lockStatus(dirD).state]));
+      const dupDir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-evalset-dup3-'));
+      const w3 = new RequestLedger(dupDir3, 'S'); // 账本还不存在
+      fs.writeFileSync(path.join(dupDir3, LEDGER_FILE), rec(1, 'sent') + '\n'); // 构造之后别的进程抢先建了账本
+      let lateErr = '';
+      try { w3.sent(lslot, { turn: 1, attempt: 1 }); } catch (e) { lateErr = e instanceof Error ? e.message : String(e); }
+      const w4 = new RequestLedger(dupDir, 'S'); // 接着一本已有的账
+      const seq2 = w4.sent(lslot, { turn: 1, attempt: 1 });
+      fs.truncateSync(path.join(dupDir, LEDGER_FILE), 10); // 账本被截短了
+      let cutErr = '';
+      try { w4.sent(lslot, { turn: 2, attempt: 1 }); } catch (e) { cutErr = e instanceof Error ? e.message : String(e); }
+      w3.close(); w4.close();
+      check('写入器层：账本在构造之后被别的进程抢先建了 → 报错不记；接着一本已有的账从最大序号往后编；账本被截短了 → 同样报错',
+        lateErr.includes('请求流水账被别的进程写过') && seq2 === 2 && cutErr.includes('请求流水账被别的进程写过'), JSON.stringify([lateErr.slice(0, 30), seq2, cutErr.slice(0, 30)]));
+      for (const d of [dupDir, dupDir2, dupDir3]) fs.rmSync(d, { recursive: true, force: true });
     }
 
     // 用法错误：不悄悄用默认值，一律退出码 2

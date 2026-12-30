@@ -395,12 +395,14 @@ export interface RunLedger {
   skipped: number;
   /** 用量未知的尝试数（明细见 unknownAttempts） */
   unknown: number;
+  /** 序号重复的行数（V1.9-04）：只在真出现时才有这一项——两个进程同时给这个运行记过账 */
+  duplicates?: number;
 }
 
 /** 指向一次用量未知的尝试：哪个模型、哪一段（startedAt）、哪一轮次、第几轮的第几次尝试、什么原因 */
 export interface UnknownAttempt {
   seq: number | null; segment: string; model: string; agent: string; caseId: string; trial: number; turn: number; attempt: number;
-  /** 未定原因码；in-flight = 发出去了没有结果；partial = 记录被截断 */
+  /** 未定原因码；in-flight = 发出去了没有结果；partial = 记录被截断；duplicate = 序号与前面的重复（V1.9-04） */
   outcome: string;
 }
 

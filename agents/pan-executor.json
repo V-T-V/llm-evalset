@@ -354,7 +354,7 @@
       "taskText"
     ],
     "protocol": {
-      "maxTurns": 8,
+      "maxTurns": 14,
       "firstCallOnly": true,
       "unknownTool": "retry-feedback",
       "stopTools": [
@@ -545,6 +545,6 @@
     "生产默认不装的工具（process.exec 需显式开启；doc.read 需开全文库）不在清单里；search.web 仅在有搜索凭证时通告，这里按\"有\"来测。",
     "每轮只执行第一个工具调用（与旗舰循环一致）；未知工具不进对话历史、再问一遍，超 3 次 blocked。再问时照旗舰回馈错误原因（protocol.unknownTool: retry-feedback，2026-12-28 起与旗舰一致）：任务那条消息末尾附「【执行观察】」，其中一行是「- [invalid_retry] 回馈模型（n/3）：TOOL_NOT_DECLARED: <工具名>（回馈模型选择已声明工具） | 原文: <工具名>」（agent/index.ts 的 invalid_retry 步经 appendObservations 拼进 payload），模型看得到自己哪里错了。在此之前（V1.8-12 初版）测评台再问时不带任何错误原因，对\"调错工具后能否自纠\"的结论偏严；不带原因的取值保留为 retry，留作更严的对照。仍然只是一部分：旗舰每一轮 payload 末尾都附最近 6 步的摘要，除 invalid_retry 外还有 tool_call 行（工具名 → 状态、exit 码）——测评台的脚本化 world 没有状态与 exit 码这两个量，这部分不编，普通工具调用的结果只经对话历史回传。",
     "autonomyHint 的无人值守原文存在 vars 里，需要无人值守场景的用例把它取出来用（见 sets/pan-executor 里带 unattended 的用例）。",
-    "请求体与单次超时照旗舰的模型适配器抄：每个请求带 response_format: { type: 'text' } 与 tool_choice: 'auto'，单次超时 120 秒；主循环不设输出上限（不发 max_tokens）。这几处 provenance 里都有锚点，源头改了 drift 会红。maxTurns 8 是测评台的上限，不是旗舰的数字——旗舰一段里没有模型轮数上限，靠 token 预算、工具调用上限 14 与 240 秒墙钟兜底。"
+    "请求体与单次超时照旗舰的模型适配器抄：每个请求带 response_format: { type: 'text' } 与 tool_choice: 'auto'，单次超时 120 秒；主循环不设输出上限（不发 max_tokens）。这几处 provenance 里都有锚点，源头改了 drift 会红。maxTurns 14 是测评台的上限，不是旗舰的原话——旗舰一段里没有模型轮数上限，靠 token 预算、工具调用上限 14 与 240 秒墙钟兜底；测评台不模拟 token 预算与墙钟，只按调用次数计（2026-12-30 所有者定：按旗舰的工具调用上限取 14；此前是 8，程序版本 1.17 及之前 pan-executor 的结果都是 8 轮口径，两种口径的通过率不按用例直接比——档案变了，计划指纹随之变，compare 会拒）。"
   ]
 }

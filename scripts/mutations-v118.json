@@ -1,0 +1,154 @@
+[
+  {
+    "id": "v118-lock-live-reclaimed",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "  return { state: 'live', lock, detail: alive === null ?",
+    "to": "  return { state: 'stale', lock, detail: alive === null ?",
+    "expect": "排他写入权：拿到之后同一个运行再来拿"
+  },
+  {
+    "id": "v118-lock-dead-pid-kept",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "  if (alive === false) return { state: 'stale', lock, detail: `持有它的进程 ${lock.pid} 已经不在（始于 ${lock.startedAt}）` };\n",
+    "to": "",
+    "expect": "残留的判定只有三种"
+  },
+  {
+    "id": "v118-lock-prev-boot-kept",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "  if (lock.uptimeMs > env.uptimeMs + 1000) return { state: 'stale', lock, detail: `它是上一次开机留下的（进程 ${lock.pid}，始于 ${lock.startedAt}）` };\n",
+    "to": "",
+    "expect": "残留的判定只有三种"
+  },
+  {
+    "id": "v118-lock-pid-reuse-kept",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "    if (image != null && image !== nodeImage()) return { state: 'stale', lock, detail: `PID ${lock.pid} 现在是 ${image}，不是 node——原来的进程早就退出了，编号被别的程序用上了` };\n",
+    "to": "",
+    "expect": "残留的判定只有三种"
+  },
+  {
+    "id": "v118-lock-foreign-reclaimed",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "  if (lock.host !== env.host) return { state: 'foreign', lock, detail: `锁来自另一台机器（${lock.host}，进程 ${lock.pid}，始于 ${lock.startedAt}）——本机查不了那边的进程` };\n",
+    "to": "",
+    "expect": "锁来自另一台机器"
+  },
+  {
+    "id": "v118-lock-never-released",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "  if (at.rec == null || at.rec.pid !== process.pid || at.rec.host !== env.host) return;",
+    "to": "  return;",
+    "expect": "放锁：放完就没有锁了"
+  },
+  {
+    "id": "v118-lock-claim-not-honored",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "      if (holder.state !== 'stale') return { state: holder.state === 'unreadable' ? 'unreadable' : 'live', lock: holder.lock, detail: `另一个进程正在回收这个运行的残留锁（${holder.detail}）——稍等再试` };\n",
+    "to": "",
+    "expect": "两个进程同时来回收一把残留锁"
+  },
+  {
+    "id": "v118-lock-empty-fresh-stale",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "const unreadableState = (ageMs: number | null): LockStatus => ageMs != null && ageMs > UNREADABLE_STALE_MS",
+    "to": "const unreadableState = (ageMs: number | null): LockStatus => ageMs != null",
+    "expect": "锁文件是空的"
+  },
+  {
+    "id": "v118-lock-note-off",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "${lockNote(lockStatus(dir))}` },",
+    "to": "` },",
+    "expect": "没收尾的运行（读命令重建）"
+  },
+  {
+    "id": "v118-open-run-not-exclusive",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "  try { fs.mkdirSync(dir); } catch (e) {",
+    "to": "  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {",
+    "expect": "新运行：结果目录独占创建"
+  },
+  {
+    "id": "v118-lock-resume-unlocked",
+    "mode": "selftest",
+    "file": "llm-evalset.ts",
+    "from": "          const got = acquireRunLock(resumeDir.dir, resumeId);",
+    "to": "          const got = { ok: true as const, reclaimed: null as never };",
+    "expect": "另一个活进程正写着这个运行时续跑"
+  },
+  {
+    "id": "v118-lock-order-after-plan",
+    "mode": "selftest",
+    "file": "llm-evalset.ts",
+    "from": "    let locked = false;\n    const release = (): void =>",
+    "to": "    if (resumeId != null && !explicitDry && (args.flags.has('confirm') || !peekReal)) { const early = prepareResume(root, resumeId); if ('error' in early) return say(early.error); }\n    let locked = false;\n    const release = (): void =>",
+    "expect": "互斥在读取续跑计划之前"
+  },
+  {
+    "id": "v118-lock-taken-on-dry-run",
+    "mode": "selftest",
+    "file": "llm-evalset.ts",
+    "from": "    if (!explicitDry && (args.flags.has('confirm') || !peekReal)) {",
+    "to": "    if (args.flags.has('confirm') || !peekReal) {",
+    "expect": "另一个活进程正写着这个运行时续跑"
+  },
+  {
+    "id": "v118-unconfirmed-resume-writes",
+    "mode": "selftest",
+    "file": "llm-evalset.ts",
+    "from": "      ? (readStart(resumeDir?.dir ?? '')?.plan.models ?? []).some((m) => m !== ORACLE_ID)",
+    "to": "      ? false",
+    "expect": "真实模型的续跑没带 --confirm"
+  },
+  {
+    "id": "v118-reclaim-not-ours",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "  if (e instanceof RunExistsError || !fs.existsSync(dir)) return false;",
+    "to": "  if (!fs.existsSync(dir)) return false;",
+    "expect": "开跑失败后的回收"
+  },
+  {
+    "id": "v118-dup-resume-allowed",
+    "mode": "selftest",
+    "file": "llm-evalset.ts",
+    "from": "      if (resume.spent.duplicates > 0 && !explicitDry) {",
+    "to": "      if (resume.spent.duplicates < 0 && !explicitDry) {",
+    "expect": "账本里序号重复的运行不能续跑"
+  },
+  {
+    "id": "v118-ledger-dup-merged",
+    "mode": "selftest",
+    "file": "src/ledger.ts",
+    "from": "if (sent.has(rec.seq)) dupSent.push(rec); else sent.set(rec.seq, rec); }",
+    "to": "sent.set(rec.seq, rec); }",
+    "expect": "读账：重复的序号不再被悄悄吞掉"
+  },
+  {
+    "id": "v118-ledger-dup-not-a-problem",
+    "mode": "selftest",
+    "file": "src/ledger.ts",
+    "from": "  if (s.duplicates.length > 0) problems.push(",
+    "to": "  if (s.duplicates.length < 0) problems.push(",
+    "expect": "读账：重复的序号不再被悄悄吞掉"
+  },
+  {
+    "id": "v118-ledger-foreign-blind",
+    "mode": "selftest",
+    "file": "src/ledger.ts",
+    "from": "    if (size !== this.expected) throw new Error(FOREIGN_WRITER(size, this.expected));",
+    "to": "    void size;",
+    "expect": "写入器层：两个进程同时从空账本起步"
+  }
+]
