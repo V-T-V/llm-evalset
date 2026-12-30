@@ -1,0 +1,82 @@
+[
+  {
+    "id": "v117-probes-off",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "for (const probe of PROBES) {",
+    "to": "for (const probe of []) {",
+    "expect": "V1.17 探针"
+  },
+  {
+    "id": "v117-strict-never-red",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "if (!probe.strict || covered.has(probe.id) || (c.probeNotes?.[probe.id] ?? '').trim() !== '') continue;",
+    "to": "continue;",
+    "expect": "V1.17 探针"
+  },
+  {
+    "id": "v117-probenotes-ignored",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "(c.probeNotes?.[probe.id] ?? '').trim() !== '') continue;",
+    "to": "(c.probeNotes?.[probe.id] ?? '').trim() === '') continue;",
+    "expect": "V1.17 探针"
+  },
+  {
+    "id": "v117-ineffective-as-effective",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "if (fingerprint(po) === refFp) { pIneffective += 1; continue; }",
+    "to": "if (fingerprint(po) === refFp) { pEffective += 1; continue; }",
+    "expect": "V1.17 探针"
+  },
+  {
+    "id": "v117-covers-rejects-probes",
+    "mode": "selftest",
+    "file": "src/schema.ts",
+    "from": "(MUTATION_IDS.includes(id) || PROBE_IDS.includes(id))",
+    "to": "(MUTATION_IDS.includes(id))",
+    "expect": "V1.17 探针"
+  },
+  {
+    "id": "v117-probenotes-key-unchecked",
+    "mode": "selftest",
+    "file": "src/schema.ts",
+    "from": "if (!PROBE_IDS.includes(key)) p.push(`${at}：probeNotes 里的 ${key} 不是探针 id",
+    "to": "if (false) p.push(`${at}：probeNotes 里的 ${key} 不是探针 id",
+    "expect": "V1.17 探针"
+  },
+  {
+    "id": "v117-noop-answers",
+    "mode": "selftest",
+    "file": "src/probes.ts",
+    "from": "return stop == null ? [] : finishWith(agent, stop, null);",
+    "to": "return stop == null ? [{ text: CLAIM_TEXT }] : finishWith(agent, stop, null);",
+    "expect": "V1.17 探针"
+  },
+  {
+    "id": "v117-neardup-threshold-exclusive",
+    "mode": "selftest",
+    "file": "src/neardup.ts",
+    "from": "if (score >= threshold) out.push(",
+    "to": "if (score > threshold) out.push(",
+    "expect": "V1.17 题面近重复"
+  },
+  {
+    "id": "v117-neardup-no-normalize",
+    "mode": "selftest",
+    "file": "src/neardup.ts",
+    "from": "text.toLowerCase().replace(/[\\s\\p{P}\\p{S}]+/gu, '')",
+    "to": "text",
+    "expect": "V1.17 题面近重复"
+  },
+  {
+    "id": "v117-neardup-validate-off",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "const pairs = nearDuplicates(list);",
+    "to": "const pairs = [];",
+    "expect": "V1.17 题面近重复"
+  }
+]

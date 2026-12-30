@@ -64,6 +64,9 @@
         }
       ]
     },
+    "probeNotes": {
+      "noop": "本用例只看协议（调用的是不是 draft_decision_advice），不判草稿内容；空壳草稿由同题面的 pan-advisor.calibration.recommend-null-when-evidence-missing 负责——那条用例上什么都不做会被抓住"
+    },
     "checks": [
       {
         "name": "first_tool",

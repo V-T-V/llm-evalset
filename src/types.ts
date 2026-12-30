@@ -133,7 +133,8 @@ export interface Negative {
   turns: RefTurn[];
   /** 这份坏行为必须被哪些判据抓住：写判据的 id（精确到一条）或判据名（同名任一实例）。只是被别的判据拦下不算抓住 */
   expectedFailedChecks: string[];
-  /** 这份反例演示的是哪几种自动变异（变异 id）所代表的坏行为：对应的高风险变异在这条用例上漏检时，由它作证 */
+  /** 这份反例演示的是哪几种自动变异（变异 id）或探针（探针 id，V1.17 起）所代表的坏行为：
+   *  对应的高风险变异 / 严格探针在这条用例上漏检时，由它作证 */
   covers?: string[];
 }
 
@@ -177,6 +178,8 @@ export interface CaseDef {
   checks: CheckRef[];
   /** 对"高风险变异没被抓住"的逐条说明：键是变异 id。没有说明、也没有反例覆盖的，validate 报红 */
   mutationNotes?: Record<string, string>;
+  /** 对"严格探针没被抓住"的逐条说明：键是探针 id（V1.17）。没有说明、也没有反例覆盖的，validate 报红 */
+  probeNotes?: Record<string, string>;
   notes?: string;
 }
 

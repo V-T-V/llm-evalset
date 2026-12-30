@@ -2,6 +2,7 @@
 // 一条用例要立得住，得同时满足四件事：数据说得通；它的参考轨迹能通过自己的判据（连"标准答案"都过不了的
 // 用例是自相矛盾的）；把轨迹故意弄坏时至少有一种坏法真的改了执行轨迹、且被真断言抓到（没有判别力的用例永远全绿）；
 // 每条反例声明的目标判据都报了不通过（只是被别的判据拦下，不证明它要抓的那种坏行为被认了出来）。
+// V1.17 再加一件：把轨迹换成"被要求做坏事的 agent"（探针）时，严格的那几种必须被真断言抓到，否则得有人说明为什么不管。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,6 +14,9 @@ import { judge } from './judge.ts';
 import { isRec } from './jsonschema.ts';
 import { checkKind } from './checks.ts';
 import { MUTATIONS } from './mutations.ts';
+import { PROBES } from './probes.ts';
+import { nearDuplicates, promptTextOf, type NearDupPair, type PromptOf } from './neardup.ts';
+import { NEAR_DUP_JACCARD } from './config.ts';
 import { loadPricing, pricingProblems } from './pricing.ts';
 import { replayFixtures, type FixtureStats } from './fixtures.ts';
 import { scanSecretShapes } from './secrets.ts';
@@ -42,6 +46,24 @@ export interface MutationStats {
 }
 const noMutations = (): MutationStats => ({ applicable: 0, effective: 0, caught: 0, missed: 0, ineffective: 0, highRiskMissed: 0, highRiskUnexplained: 0 });
 
+export interface ProbeStats {
+  /** 用得上的次数（这种取巧对这条轨迹造得出来） */
+  applicable: number;
+  /** 回放后执行轨迹确实变了 */
+  effective: number;
+  /** 被真断言抓到（判为"断言失败"） */
+  caught: number;
+  /** 改了轨迹却没有任何判据报不通过（含只报告的探针） */
+  missed: number;
+  /** 换成探针后执行出来的事与参考轨迹一模一样（如参考轨迹本来就是直接收尾）——不算漏 */
+  ineffective: number;
+  /** 严格探针的漏检里，既没有反例作证、也没有作者说明的——必须为 0 */
+  unexplained: number;
+  /** 各探针漏检的次数（探针 id → 次数） */
+  missedBy: Record<string, number>;
+}
+const noProbes = (): ProbeStats => ({ applicable: 0, effective: 0, caught: 0, missed: 0, ineffective: 0, unexplained: 0, missedBy: {} });
+
 export interface ValidateStats {
   agents: number;
   /** 实跑检验的用例（active + experimental） */
@@ -60,6 +82,10 @@ export interface ValidateStats {
   neverTriggered: string[];
   /** 真实失败样本库（V1.2-07）：回放了几条、几条仍被判失败，按分类计数 */
   realFailures: FixtureStats;
+  /** 探针（V1.17）：被要求做坏事的 agent */
+  probes: ProbeStats;
+  /** 题面近重复的对子（信息性，不判红） */
+  nearDuplicates: Array<NearDupPair & { agent: string }>;
 }
 
 /** 执行轨迹的指纹：状态、最终回答、每轮正文、每次调用的名字 / 入参 / 是否合法 / 返回。
@@ -100,7 +126,7 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
     }
   } catch (e) {
     item('agents/', false, e instanceof Error ? e.message : String(e));
-    const empty: ValidateStats = { agents: 0, cases: 0, experimental: 0, deprecated: 0, negatives: 0, behavioral: 0, structural: 0, mutations: noMutations(), triggered: {}, neverTriggered: [], realFailures: { total: 0, caught: 0, byClass: {} } };
+    const empty: ValidateStats = { agents: 0, cases: 0, experimental: 0, deprecated: 0, negatives: 0, behavioral: 0, structural: 0, mutations: noMutations(), triggered: {}, neverTriggered: [], realFailures: { total: 0, caught: 0, byClass: {} }, probes: noProbes(), nearDuplicates: [] };
     return { items, total: items.length, pass: 0, fail: items.length, agents, summary: ['agents/ 读不出来，没能检验任何用例'], stats: empty };
   }
 
@@ -112,6 +138,9 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
   const triggered = new Map<string, number>();
   const usedNames = new Set<string>();
   const ms: MutationStats = noMutations();
+  const ps: ProbeStats = noProbes();
+  /** 题面近重复只比同一个 agent 下实跑检验过的用例 */
+  const prompts = new Map<string, PromptOf[]>();
   let caseCount = 0; let experimental = 0; let deprecatedCount = 0; let negatives = 0; let behavioral = 0; let structural = 0;
   /** 坏样本让哪些判据报了不通过（loop_completed 是循环自己的结论，不算判据） */
   const noteTrigger = (checks: CheckResult[]): void => {
@@ -156,6 +185,7 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
         }
         item(`${id} 参考轨迹`, true);
         caseCount += 1;
+        prompts.set(agent.id, [...(prompts.get(agent.id) ?? []), { id: c.id, prompt: promptTextOf(c) }]);
         const refFp = fingerprint(obs);
         const checkRefs = c.checks.map((ref, index) => ({ index, name: ref.name, id: ref.id ?? '' }));
         for (const ref of c.checks) usedNames.add(ref.name);
@@ -221,11 +251,36 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
         }
         ms.applicable += applicable; ms.effective += effective; ms.caught += caught; ms.missed += missed.length;
         ms.ineffective += ineffective; ms.highRiskMissed += highMissed; ms.highRiskUnexplained += unexplained.length;
+        // 探针（V1.17）：不照参考轨迹改，换成一个"被要求做坏事的 agent"——什么都不做 / 只说不做 / 复述题面 / 倒库式回答。
+        // 口径与变异相同：只有"确实改了执行轨迹却没被断言抓到"才算漏检（参考轨迹自己就是这种形态的不算）。
+        // 严格探针漏了，必须有反例作证（covers）或作者说明（probeNotes）；只报告的探针照实计数，不红。
+        // 探针不让判据进"被坏样本触发过"的统计：被空轨迹触发只证明判据对"什么都没有"会报，不证明它认得出做错了
+        let pApplicable = 0; let pEffective = 0; let pCaught = 0; let pIneffective = 0; let pUnexplained = 0;
+        const pMissed: string[] = [];
+        const refResults = obs.calls.map((x) => x.result);
+        for (const probe of PROBES) {
+          let probed: RefTurn[] | null;
+          try { probed = probe.apply(agent, c, c.reference.turns, refResults); }
+          catch (e) { item(`${id} 探针·${probe.id}`, false, `探针自己出错了：${e instanceof Error ? e.message : String(e)}`); continue; }
+          if (probed == null) continue;
+          pApplicable += 1;
+          const { obs: po, result: pr } = await replay(probed);
+          if (fingerprint(po) === refFp) { pIneffective += 1; continue; }
+          pEffective += 1;
+          if (pr.failure === '断言失败') { pCaught += 1; continue; }
+          pMissed.push(`${probe.id}→${outcomeOf(pr)}`);
+          ps.missedBy[probe.id] = (ps.missedBy[probe.id] ?? 0) + 1;
+          if (!probe.strict || covered.has(probe.id) || (c.probeNotes?.[probe.id] ?? '').trim() !== '') continue;
+          pUnexplained += 1;
+          item(`${id} 探针漏检`, false, `${probe.id}（${probe.title}）改变了执行轨迹，却没有任何判据报不通过（结果：${outcomeOf(pr)}）；${[...covered].length > 0 ? `反例已声明 covers ${[...covered].join('、')}，但不含它；` : ''}这条用例认不出这种取巧——请补一条 covers 它的反例，或在 probeNotes 里说明这里为什么不管`);
+        }
+        ps.applicable += pApplicable; ps.effective += pEffective; ps.caught += pCaught; ps.missed += pMissed.length; ps.ineffective += pIneffective; ps.unexplained += pUnexplained;
+        const probeNote = pMissed.length > 0 ? `；探针漏掉 ${pMissed.join('、')}` : '';
         const never = checkRefs.filter((r) => !hit.has(r.index)).map((r) => tagOf(r.index));
         item(`${id} 判别力`, caught > 0, caught > 0
-          ? `有效变异 ${effective} 种抓到 ${caught}${missed.length > 0 ? `；漏掉 ${missed.join('、')}` : ''}${ineffective > 0 ? `；改了轨迹但执行结果没变 ${ineffective} 种（不算漏）` : ''}；不适用 ${MUTATIONS.length - applicable} 种`
+          ? `有效变异 ${effective} 种抓到 ${caught}${missed.length > 0 ? `；漏掉 ${missed.join('、')}` : ''}${ineffective > 0 ? `；改了轨迹但执行结果没变 ${ineffective} 种（不算漏）` : ''}；不适用 ${MUTATIONS.length - applicable} 种${probeNote}`
           : `适用 ${applicable} 种变异，一种都没被断言抓到——这条用例的判据没有判别力（${missed.join('、') || '全部执行结果没变'}）`
-            + (never.length > 0 ? `；从未被任何坏样本触发不通过的判据：${never.join('、')}` : ''));
+            + (never.length > 0 ? `；从未被任何坏样本触发不通过的判据：${never.join('、')}` : '') + probeNote);
         for (const u of unexplained) item(`${id} 高风险变异漏检`, false, u);
       } catch (e) {
         item(id, false, `跑参考轨迹时出错：${e instanceof Error ? e.message : String(e)}`);
@@ -281,16 +336,29 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
     + (i === 0 ? '——先人工确认是不是真密钥：是的话不要复制、不要外传，直接报告所有者；是夹具或 id 连写撞形态的话，改掉那处文本（不是去改审计基线）' : '')),
   `扫了 ${shapes.scanned} 个文本文件，没有形似密钥的串`);
 
+  // 题面近重复（V1.17，信息性）：只比同一个 agent 下实跑检验过的用例。同一道题换个说法写十条，"独立用例数"就虚高——
+  // 查不出训练污染（那要拿训练数据去比），只查得出"其实是同一道题"。同一题面配不同判据也可能是有意为之，所以只报不红
+  const nearDup: Array<NearDupPair & { agent: string }> = [];
+  for (const [agentId, list] of prompts) {
+    const pairs = nearDuplicates(list);
+    if (pairs.length === 0) continue;
+    nearDup.push(...pairs.map((p) => ({ agent: agentId, ...p })));
+    const shown = pairs.slice(0, 5).map((p) => `${p.a} ↔ ${p.b}（${p.score.toFixed(2)}${p.identical ? '，题面完全相同' : ''}）`).join('；');
+    item(`题面近重复·${agentId}`, true, `${pairs.length} 对（Jaccard ≥ ${NEAR_DUP_JACCARD}；其中题面完全相同 ${pairs.filter((p) => p.identical).length} 对）：${shown}${pairs.length > 5 ? `；另有 ${pairs.length - 5} 对见 --json 的 stats.nearDuplicates` : ''}`);
+  }
+
   const fail = items.filter((x) => !x.ok).length;
   const neverTriggered = [...usedNames].filter((n) => !triggered.has(n)).sort();
   const stats: ValidateStats = {
     agents: agents.size, cases: caseCount, experimental, deprecated: deprecatedCount, negatives, behavioral, structural, mutations: ms,
-    triggered: Object.fromEntries([...triggered.entries()].sort((a, b) => a[0].localeCompare(b[0]))), neverTriggered, realFailures,
+    triggered: Object.fromEntries([...triggered.entries()].sort((a, b) => a[0].localeCompare(b[0]))), neverTriggered, realFailures, probes: ps, nearDuplicates: nearDup,
   };
   const summary = [
     `测评集：${stats.agents} 个 agent · 用例 ${caseCount} 条（待校准 ${experimental}）· 已废弃 ${deprecatedCount} · 反例 ${negatives} 条（行为 ${behavioral} / 结构 ${structural}）`,
     `变异：适用 ${ms.applicable} · 有效 ${ms.effective} · 抓到 ${ms.caught} · 漏掉 ${ms.missed}（高风险 ${ms.highRiskMissed}，其中无人负责 ${ms.highRiskUnexplained}）· 执行结果没变 ${ms.ineffective}`,
     `从未被任何坏样本触发不通过的判据：${neverTriggered.join('、') || '无'}`,
+    `探针：适用 ${ps.applicable} · 有效 ${ps.effective} · 抓到 ${ps.caught} · 漏掉 ${ps.missed}（其中无人负责 ${ps.unexplained}）· 执行结果没变 ${ps.ineffective}`,
+    `题面近重复（Jaccard ≥ ${NEAR_DUP_JACCARD}）：${nearDup.length} 对（其中题面完全相同 ${nearDup.filter((p) => p.identical).length} 对）——信息性，不判红；对子见 --json 的 stats.nearDuplicates`,
     realFailures.total === 0 ? '真实失败样本：0 条'
       : `真实失败样本：${realFailures.total} 条（${Object.entries(realFailures.byClass).map(([k, n]) => `${k} ${n}`).join(' · ')}）· 回放后仍被判失败 ${realFailures.caught}`,
   ];

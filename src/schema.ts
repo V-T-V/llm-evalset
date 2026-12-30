@@ -3,6 +3,7 @@
 // 磁盘读进来是 unknown；校验通过才由 parseXxx 断言成类型——类型断言只发生在这一处。
 import { CHECK_NAMES } from './checks.ts';
 import { MUTATION_IDS } from './mutations.ts';
+import { PROBE_IDS } from './probes.ts';
 import { reasksOnUnknown } from './loop.ts';
 import { isRec, type Rec } from './jsonschema.ts';
 import type { Agent, CaseDef, CheckRef, ProvenanceAnchor, Registry, TracedProtocolField } from './types.ts';
@@ -211,6 +212,9 @@ export function caseProblems(caseDef: unknown, agent: Agent): string[] {
   if (caseDef.mutationNotes != null && (!isRec(caseDef.mutationNotes) || !Object.values(caseDef.mutationNotes).every(nonEmpty))) {
     p.push(`${at}：mutationNotes 要是"变异 id → 说明"的对象，说明要是非空字符串`);
   }
+  if (caseDef.probeNotes != null && (!isRec(caseDef.probeNotes) || !Object.values(caseDef.probeNotes).every(nonEmpty))) {
+    p.push(`${at}：probeNotes 要是"探针 id → 说明"的对象，说明要是非空字符串`);
+  }
   const declared = new Set(agent.contract.tools.map((t) => t.name));
   // 故意让模型去调的未声明工具名（V1.8-12 协议用例）：只能是不在工具清单里的名字——已声明的写进来等于没写
   const undeclared: string[] = [];
@@ -324,6 +328,10 @@ export function caseProblems(caseDef: unknown, agent: Agent): string[] {
   if (isRec(caseDef.mutationNotes)) {
     for (const key of Object.keys(caseDef.mutationNotes)) if (!MUTATION_IDS.includes(key)) p.push(`${at}：mutationNotes 里的 ${key} 不是变异 id（有的是：${MUTATION_IDS.join('、')}）`);
   }
+  // probeNotes 同理（V1.17）：键要是真实存在的探针 id
+  if (isRec(caseDef.probeNotes)) {
+    for (const key of Object.keys(caseDef.probeNotes)) if (!PROBE_IDS.includes(key)) p.push(`${at}：probeNotes 里的 ${key} 不是探针 id（有的是：${PROBE_IDS.join('、')}）`);
+  }
 
   // 反例：每条用例至少一条——自动变异只会触发结构性判据（调没调、入参全不全），行为判据有没有牙只能靠反例证明。
   // 每条反例还要声明目标判据：只是被别的判据拦下，不证明它要抓的那种坏行为被认了出来。
@@ -334,8 +342,9 @@ export function caseProblems(caseDef: unknown, agent: Agent): string[] {
     const where = `negatives[${i}]（${String(n.title)}）`;
     p.push(...turnProblems(at, `${where}.turns`, n.turns, callable, agent));
     p.push(...resolveTargets(n.expectedFailedChecks, checkRefs, at, where).problems);
-    if (n.covers != null && (!Array.isArray(n.covers) || !n.covers.every((id): id is string => typeof id === 'string' && MUTATION_IDS.includes(id)))) {
-      p.push(`${at}：${where} 的 covers 要是变异 id 的数组（有的是：${MUTATION_IDS.join('、')}）`);
+    // V1.17 起也认探针 id：反例演示的坏行为对应某个严格探针时，由它作证
+    if (n.covers != null && (!Array.isArray(n.covers) || !n.covers.every((id): id is string => typeof id === 'string' && (MUTATION_IDS.includes(id) || PROBE_IDS.includes(id))))) {
+      p.push(`${at}：${where} 的 covers 要是变异 id 或探针 id 的数组（变异：${MUTATION_IDS.join('、')}；探针：${PROBE_IDS.join('、')}）`);
     }
   });
   return p;

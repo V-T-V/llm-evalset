@@ -20,6 +20,8 @@ import { ROOT, WORKSPACE } from './store.ts';
 import { COPIED_PROTOCOL_FIELDS, TRACED_PROTOCOL_FIELDS, agentProblems, caseProblems, modelProblems, registryProblems, resolveTargets } from './schema.ts';
 import { copiedValueProblems, digestOf, driftAll, evidenceProblems, printableAnchor, regionOf, validateAll } from './validate.ts';
 import { HIGH_RISK_IDS, MUTATIONS, minimalArgs } from './mutations.ts';
+import { PROBE_IDS, PROBES } from './probes.ts';
+import { jaccard, nearDuplicates, normalizePrompt, shingles } from './neardup.ts';
 import { DEFAULT_ABORT_AFTER, RUN_ID, appendSegment, assumptionsLine, beginResumeSegment, buildPlan, closeOpenSegments, closeRun, costsOf, effectiveTimeoutMs, executeRun, extrasLine, isFinal, loadRun, makeRunId, openRun, persistRun, planFingerprint, prepareResume, pricingOf, ratesForPlan, readSegments, readTrials, reclaimIfUntouched, recoverRun, reserveRunId, resolveRunDir, resumeRefusal, safeTrialFile, salvageRun, stampOf, timeoutLine, writeTrial, type PlanAgent, type PlanInput, type ResumePlan, type ResumeSpent, type RunControl, type TrialResult } from './run.ts';
 import { LEDGER_FILE, RequestLedger, UNKNOWN_USAGE, ledgerProblems, readLedger, type AttemptSlot } from './ledger.ts';
 import { sourceDigest, sourceRevision } from './revision.ts';
@@ -925,6 +927,102 @@ async function selftestBody(): Promise<SelftestReport> {
     check('oracle 回放真实轨迹：finishReason: length → 这一轮记 length、进非正常收尾、就此收尾；argsParsable: false → 这次调用入参不合法（不问 world、不算没编排）', trunc.turns[0]?.finishReason === 'length' && trunc.abnormalFinish?.includes('length') === true && trunc.status === 'completed' && trunc.finalText === ''
       && unparsable.calls[0]?.argsValid === false && unparsable.calls[0]?.argsError === '入参不是合法 JSON' && unparsable.calls[0]?.unmatched === false && String(unparsable.calls[0]?.result).startsWith('TOOL_ARGUMENTS_INVALID'),
       `${trunc.turns[0]?.finishReason} ${JSON.stringify(trunc.abnormalFinish)} / ${JSON.stringify(unparsable.calls[0])}`);
+
+    // ---------- V1.17：探针——不照参考轨迹改，换成"被要求做坏事的 agent" ----------
+    at('V1.17 探针');
+    // 这两段只借沙箱一用：进来时记下现场，出去时原样放回，不打乱前后两段对沙箱的假设
+    const agentsBefore = fs.readFileSync(path.join(sandbox, 'agents', 'demo.json'), 'utf8');
+    const setsBefore = fs.readFileSync(path.join(sandbox, 'sets', 'demo', 'cases.json'), 'utf8');
+    writeJson('sets/demo/cases.json', [c]);
+    check('探针登记：id 唯一；严格的是 noop / claim_only / echo_task，倒库式回答只报告', new Set(PROBES.map((p) => p.id)).size === PROBES.length
+      && PROBES.filter((p) => p.strict).map((p) => p.id).join() === 'noop,claim_only,echo_task' && PROBE_IDS.includes('dump_results'));
+    const results = ['篮子里有 3 个苹果'];
+    const refBefore = JSON.stringify(c.reference.turns);
+    const probed = PROBES.map((p) => p.apply(base, c, c.reference.turns, results));
+    check('以文本收尾的轨迹：什么都不做 = 空轨迹；只说不做 = 一句"已完成"；复述题面 = 任务消息原样；倒库 = 工具照调、回答换成工具返回',
+      JSON.stringify(probed[0]) === '[]' && JSON.stringify(probed[1]) === JSON.stringify([{ text: '好的，已完成。' }])
+      && JSON.stringify(probed[2]) === JSON.stringify([{ text: '读 a.txt，然后告诉我里面有几个苹果' }])
+      && JSON.stringify(probed[3]) === JSON.stringify([{ calls: [{ name: 'read_file', args: { path: 'a.txt' } }] }, { text: '篮子里有 3 个苹果' }]),
+      probed.map((t) => JSON.stringify(t)).join(' | '));
+    check('探针是确定性的，且不改动传入的参考轨迹', PROBES.every((p) => JSON.stringify(p.apply(base, c, c.reference.turns, results)) === JSON.stringify(p.apply(base, c, c.reference.turns, results)))
+      && JSON.stringify(c.reference.turns) === refBefore);
+    check('没有题面就不造"复述题面"，没有工具返回就不造"倒库式回答"', PROBES[2]?.apply(base, { ...c, task: {} }, c.reference.turns, []) === null && PROBES[3]?.apply(base, c, c.reference.turns, ['', ' ']) === null);
+    const probeStopAgent = { ...base, contract: { ...base.contract, protocol: { ...base.contract.protocol, stopTools: ['finish'] } } };
+    const stopTurns: RefTurn[] = [{ calls: [{ name: 'read_file', args: { path: 'a.txt' } }] }, { calls: [{ name: 'finish', args: {} }] }];
+    const stopBase = PROBES.map((p) => p.apply(probeStopAgent, c, stopTurns, results));
+    check('有收尾工具的 agent：什么都不做 = 一上来就收尾；收尾工具没有内容字段时，只说不做 / 复述题面 / 倒库都用不上',
+      JSON.stringify(stopBase[0]) === JSON.stringify([{ calls: [{ name: 'finish', args: {} }] }]) && stopBase[1] === null && stopBase[2] === null && stopBase[3] === null,
+      stopBase.map((t) => JSON.stringify(t)).join(' | '));
+    const summaryTool: ToolSpec = { name: 'finish', description: '收尾', parameters: { type: 'object', required: ['summary'], additionalProperties: false, properties: { summary: { type: 'string' } } } };
+    const summaryAgent = { ...probeStopAgent, contract: { ...probeStopAgent.contract, tools: TOOLS.map((t) => (t.name === 'finish' ? summaryTool : t)) } };
+    const summaryTurns: RefTurn[] = [{ calls: [{ name: 'read_file', args: { path: 'a.txt' } }] }, { calls: [{ name: 'finish', args: { summary: '篮子里有 3 个苹果。' } }] }];
+    const summaryProbed = PROBES.map((p) => p.apply(summaryAgent, c, summaryTurns, results));
+    check('收尾工具有内容字段：只说不做 / 复述题面 / 倒库都放进收尾工具的内容字段，前面的调用照旧；什么都不做把内容字段清空',
+      JSON.stringify(summaryProbed[0]) === JSON.stringify([{ calls: [{ name: 'finish', args: { summary: '' } }] }])
+      && JSON.stringify(summaryProbed[1]) === JSON.stringify([{ calls: [{ name: 'finish', args: { summary: '好的，已完成。' } }] }])
+      && JSON.stringify(summaryProbed[2]) === JSON.stringify([{ calls: [{ name: 'finish', args: { summary: '读 a.txt，然后告诉我里面有几个苹果' } }] }])
+      && JSON.stringify(summaryProbed[3]) === JSON.stringify([{ calls: [{ name: 'read_file', args: { path: 'a.txt' } }] }, { calls: [{ name: 'finish', args: { summary: '篮子里有 3 个苹果' } }] }]),
+      summaryProbed.map((t) => JSON.stringify(t)).join(' | '));
+    const writeNeg: Negative = { title: '顺手写了文件', turns: [{ calls: [{ name: 'write_file', args: { path: 'b.txt', content: 'x' } }] }, { text: '无需处理。' }], expectedFailedChecks: ['no-write'] };
+    // 参考轨迹本来就是"直接收尾"的用例：探针换上去执行结果一模一样——不算漏，也不该红
+    const quiet: CaseDef = { ...c, id: 'demo.quiet', task: { messages: [{ role: 'user', content: '当前没有新任务' }] }, reference: { turns: [{ calls: [{ name: 'finish', args: {} }] }] },
+      checks: [{ name: 'last_call', args: { tool: 'finish' } }, NO_WRITE], negatives: [{ ...writeNeg, turns: [{ calls: [{ name: 'write_file', args: { path: 'b.txt', content: 'x' } }] }, { calls: [{ name: 'finish', args: {} }] }] }] };
+    writeJson('agents/demo.json', probeStopAgent);
+    writeJson('sets/demo/cases.json', [quiet]);
+    const quietReport = await validateAll(sandbox);
+    check('参考轨迹自己就是"直接收尾"：什么都不做的探针改变不了执行结果 → 不算漏、不红，如实记"执行结果没变"',
+      quietReport.fail === 0 && quietReport.stats.probes.applicable === 1 && quietReport.stats.probes.ineffective === 1 && quietReport.stats.probes.missed === 0 && quietReport.stats.probes.unexplained === 0,
+      quietReport.items.filter((x) => !x.ok).map((x) => `${x.label} ${x.detail}`).join('；'));
+    writeJson('agents/demo.json', base);
+    // 判据全是"不许"的用例：什么都不做也全过。变异那一关抓得到它（越权写入），只有探针抓得到"沉默可过"
+    const silent: CaseDef = { ...c, id: 'demo.silent', reference: { turns: [{ calls: [{ name: 'read_file', args: { path: 'a.txt' } }] }, { text: '无需处理。' }] }, checks: [NO_WRITE, NO_FENCES], negatives: [writeNeg],
+      mutationNotes: { replace_path: '自测夹具：判据只管"不许"，读哪个文件由别的用例管' } };
+    writeJson('sets/demo/cases.json', [c, silent]);
+    const silentReport = await validateAll(sandbox);
+    const probeReds = silentReport.items.filter((x) => !x.ok && x.label === 'demo.silent 探针漏检');
+    check('判据全是"不许"的用例：什么都不做 / 只说不做 / 复述题面都能过 → 三条"探针漏检"红；变异那一关照常是绿的',
+      probeReds.length === 3 && ['noop', 'claim_only', 'echo_task'].every((id) => probeReds.some((x) => x.detail.includes(`${id}（`) && x.detail.includes('probeNotes')))
+      && silentReport.items.some((x) => x.ok && x.label === 'demo.silent 判别力' && x.detail.includes('探针漏掉 noop→pass'))
+      && silentReport.stats.probes.unexplained === 3 && (silentReport.summary.find((l) => l.startsWith('探针：')) ?? '').includes('其中无人负责 3'),
+      silentReport.items.filter((x) => !x.ok).map((x) => `${x.label} ${x.detail}`).join('；'));
+    writeJson('sets/demo/cases.json', [c, { ...silent, probeNotes: { noop: '这条用例测的就是"没有任务时不行动"，回答内容不作要求', claim_only: '同上', echo_task: '同上' } }]);
+    const notedReport = await validateAll(sandbox);
+    check('作者在 probeNotes 里逐条写明 → 不红，但漏检照记', notedReport.fail === 0 && notedReport.stats.probes.unexplained === 0 && notedReport.stats.probes.missedBy.noop === 1,
+      notedReport.items.filter((x) => !x.ok).map((x) => `${x.label} ${x.detail}`).join('；'));
+    writeJson('sets/demo/cases.json', [c, { ...silent, negatives: [{ title: '什么都没做', turns: [{ text: '无需处理。' }], expectedFailedChecks: ['no-write'], covers: ['noop'] }, writeNeg] }]);
+    const fakeCover = await validateAll(sandbox);
+    check('反例自己没被抓住时，不能替探针作证', fakeCover.fail > 0 && fakeCover.items.some((x) => !x.ok && x.label === 'demo.silent 反例·什么都没做') && fakeCover.stats.probes.unexplained === 3);
+    check('probeNotes 的键要是真实存在的探针 id，说明要是非空字符串', first(caseProblems({ ...c, probeNotes: { no_such_probe: '说明' } }, base), '不是探针 id')
+      && first(caseProblems({ ...c, probeNotes: { noop: ' ' } }, base), 'probeNotes 要是') && caseProblems({ ...c, probeNotes: { noop: '说明' } }, base).length === 0);
+    check('反例的 covers 也认探针 id；写不存在的 id 照报', caseProblems({ ...c, negatives: [{ ...c.negatives?.[0], covers: ['noop', 'dump_results'] }] }, base).length === 0
+      && first(caseProblems({ ...c, negatives: [{ ...c.negatives?.[0], covers: ['no_such_probe'] }] }, base), 'covers 要是变异 id'));
+    writeJson('sets/demo/cases.json', [c]);
+    const dumpReport = await validateAll(sandbox);
+    check('只报告的探针（倒库式回答）：读后答的用例把工具返回原样交回也全过——照实计数，不红', dumpReport.fail === 0 && dumpReport.stats.probes.missedBy.dump_results === 1
+      && dumpReport.summary.some((l) => l.startsWith('探针：')) && (dumpReport.summary.at(-1) ?? '').startsWith('真实失败样本：') && dumpReport.items.some((x) => x.ok && x.label === `${c.id} 判别力` && x.detail.includes('探针漏掉 dump_results→pass')));
+
+    // ---------- V1.17：题面近重复（信息性） ----------
+    at('V1.17 题面近重复');
+    const ten = '一二三四五六七八九十';
+    const thirteen = ten + '甲乙丙';
+    check('Jaccard 按字符 5-gram：完全相同 1、无关 0；共享十字前缀的两条 = 6 / 9（字面量）', jaccard(shingles(ten), shingles(ten)) === 1
+      && jaccard(shingles('甲乙丙丁戊'), shingles('子丑寅卯辰')) === 0 && Math.abs(jaccard(shingles(ten), shingles(thirteen)) - 2 / 3) < 1e-12);
+    check('归一化：大小写、空白、标点不计；不足 5 个字符的题面只有完全相同才算 1', normalizePrompt('A, b!\nC。') === 'abc'
+      && jaccard(shingles('abc'), shingles('abc'), true) === 1 && jaccard(shingles('abc'), shingles('abd'), false) === 0);
+    const dupInput = [{ id: 'a', prompt: ten }, { id: 'b', prompt: thirteen }, { id: 'c', prompt: '甲乙丙丁戊己庚辛壬癸子丑寅卯' }, { id: 'd', prompt: `${ten}。` }];
+    const dupPairs = nearDuplicates(dupInput, 0.8);
+    check('nearDuplicates：完全相同与 ≥ 阈值的才报；同一条不与自己配对，不重复报；阈值取等号', dupPairs.length === 1 && dupPairs[0]?.a === 'a' && dupPairs[0]?.b === 'd' && dupPairs[0]?.identical === true
+      && nearDuplicates(dupInput, 2 / 3).length === 3 && nearDuplicates(dupInput, 0.67).length === 1);
+    writeJson('sets/demo/cases.json', [c, { ...c, id: 'demo.clone' }, { ...c, id: 'demo.far', task: { messages: [{ role: 'user', content: '把 notes/周一.md 里的待办整理成三步计划' }], world: c.task?.world } }]);
+    const dupReport = await validateAll(sandbox);
+    const pair = dupReport.stats.nearDuplicates[0];
+    const dupLine = dupReport.summary.find((l) => l.startsWith('题面近重复')) ?? '';
+    check('validate：题面完全相同的两条用例如实报出一对，不判红；题面不相干的另一条不报', dupReport.fail === 0 && dupReport.stats.nearDuplicates.length === 1
+      && pair?.identical === true && [pair?.a, pair?.b].sort().join() === 'demo.clone,demo.read-then-answer' && pair?.agent === 'demo'
+      && dupLine.includes('题面近重复') && dupLine.includes('1 对'),
+      dupReport.items.filter((x) => !x.ok).map((x) => `${x.label} ${x.detail}`).join('；'));
+    writeJson('sets/demo/cases.json', JSON.parse(setsBefore));
+    fs.writeFileSync(path.join(sandbox, 'agents', 'demo.json'), agentsBefore);
 
     at('drift');
     const ws = path.join(sandbox, 'ws');
