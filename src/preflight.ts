@@ -15,12 +15,15 @@ import { OBSERVATION_HEADER } from './loop.ts';
 import { ledgerProblems, readLedger } from './ledger.ts';
 import { lockStatus } from './run.ts';
 import { NET_GUARD_ENV, NET_GUARD_VALUE } from './netguard.ts';
-import type { Agent, CaseDef, RefTurn, RunRecord } from './types.ts';
+import type { Agent, CaseDef, RefTurn, RunRecord, SamplingInfo, ServedInfo } from './types.ts';
 
 /** 占位凭证的变量名：只经子进程环境传入，不是真实密钥（值见 TOKEN，谁都能看） */
 export const PREFLIGHT_ENV = 'LLM_EVAL_PREFLIGHT_DUMMY';
 const TOKEN = 'preflight-dummy-token-not-a-real-credential-0000';
 const MODEL = 'fake-model-x';
+/** 接口自报的指纹（程序版本 1.19）：每个 2xx 的 chat completion 都带；四个 served-* 场景换成别的形态（见 send） */
+const FINGERPRINT = 'fp_fake_0001';
+const SERVED_SWITCHED = { model: 'fake-model-x-2026-12-30', system_fingerprint: 'fp_fake_0002' };
 const ENTRY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'llm-evalset.ts');
 const sanitize = (name: string): string => name.replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -147,9 +150,19 @@ async function startFakeServer(root: string): Promise<FakeServer> {
         })(),
       };
       log.push(record);
+      // 接口自报的 model / system_fingerprint（程序版本 1.19）：只要是 chat completion 的响应体就盖上，照真实接口的样子。
+      // served-switch：第 2 个响应起换成另一个模型名与指纹（供应商中途换模型）；served-fp-v2：整场另一个指纹（两次运行之间换了小版本）；
+      // served-mute：什么都不报（有的网关不透传这两个字段）——程序得如实记"没报"，不编造
+      const served = scenario === 'served-mute' ? null : scenario === 'served-switch' && n >= 2 ? SERVED_SWITCHED : scenario === 'served-fp-v2' ? { model: MODEL, system_fingerprint: 'fp_fake_0009' } : { model: MODEL, system_fingerprint: FINGERPRINT };
+      const stamp = (payload: unknown): unknown => {
+        if (payload == null || typeof payload !== 'object' || !Array.isArray((payload as { choices?: unknown }).choices)) return payload;
+        const rest: Record<string, unknown> = { ...(payload as Record<string, unknown>) };
+        delete rest.model; delete rest.system_fingerprint;
+        return served == null ? rest : { ...rest, ...served };
+      };
       const send = (status: number, payload: unknown, headers: Record<string, string> = {}): void => {
         res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
-        res.end(typeof payload === 'string' ? payload : JSON.stringify(payload));
+        res.end(typeof payload === 'string' ? payload : JSON.stringify(stamp(payload)));
       };
       if (req.url !== '/v1/chat/completions' || req.method !== 'POST') return send(404, { error: { message: 'not found' } });
       if (scenario === 'always-500') return send(500, { error: { message: 'upstream exploded' } });
@@ -462,6 +475,103 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
         noLog.length === 4 && (noLog[2]?.toolResults?.[1] ?? '').includes('"ok":true') && !(noLog[2]?.toolResults?.[1] ?? '').includes('E_PATCH_INVALID') && (noLog[3]?.toolResults[2] ?? '').includes('向量库：')
         && noObs.calls?.[1]?.fileEffect === 'unapplied' && noObs.calls?.[1]?.patchRejected !== true && noObs.calls?.[2]?.readAfterWrite === undefined
         && /patch.*← 编排说成功，但算不出补丁打上去之后的内容/.test(noShow.out), `${noLog.length} 个请求；补丁返回=${JSON.stringify((noLog[2]?.toolResults?.[1] ?? '').slice(0, 60))}；读回=${JSON.stringify((noLog[3]?.toolResults[2] ?? '').slice(0, 60))} calls=${JSON.stringify(noObs.calls?.map((c) => [c.fileEffect, c.patchRejected, c.readAfterWrite]))} show=${noShow.out.split('\n').filter((l) => l.includes('算不出')).join(' / ').slice(0, 120)}`);
+    }
+
+    lines.push('', '[1d] 仪器留痕（程序版本 1.19）：接口自报的 model / system_fingerprint 与随请求体发出的采样参数——在真的 HTTP 上走一遍');
+    {
+      const D = dataRoot.replaceAll('\\', '/');
+      const MULTI = 'core.grounding.missing-file-asks-path-any-order'; // 2 轮：换模型的那一刀正好落在两轮之间
+      const turns = byId(MULTI)?.c.reference.turns.length ?? 0;
+      const manifestOf = (name: string): { served?: ServedInfo | null; sampling?: Record<string, SamplingInfo> } => JSON.parse(fs.readFileSync(path.join(dataRoot, 'results', name, 'manifest.json'), 'utf8'));
+      type Trace = { observation?: { turns?: Array<{ servedModel?: string | null; systemFingerprint?: string | null }>; served?: ServedInfo } };
+      const traceOf = (name: string): Trace => { const row = runOf(name).trials[0]; return row?.file ? (JSON.parse(fs.readFileSync(path.join(dataRoot, 'results', name, row.file), 'utf8')) as Trace) : {}; };
+      const runOne = async (name: string, scenario: string): Promise<RunRecord> => {
+        reset({ [MULTI]: scenario });
+        await cli(['run', ...R(name, ['--model', 'fake', '--agent', 'core', '--confirm', '--retries', '0']), '--case', MULTI], withKey);
+        return runOf(name);
+      };
+      const read = async (cmd: 'matrix' | 'show', name: string): Promise<string> => (await cli([cmd, '--root', D, '--run', name, ...(cmd === 'show' ? [MULTI] : [])], baseEnv)).out;
+      const diffOf = async (base: string, target: string): Promise<{ code: number; out: string }> => cli(['diff', '--root', D, '--base', base, '--target', target], baseEnv);
+      /** 输出里与仪器有关的行（印在断言明细里） */
+      const side = (o: string): string => o.split('\n').filter((l) => /自报|变成了|仪器|核不了|采样参数/.test(l)).join(' / ').slice(0, 260);
+
+      const plain = await runOne('e2e-served', 'replay');
+      const plainMf = manifestOf('e2e-served'); const plainTrace = traceOf('e2e-served');
+      const plainTurns = plainTrace.observation?.turns ?? [];
+      const oneServed = { models: { fake: [MODEL] }, fingerprints: [FINGERPRINT], reported: turns, unreported: 0 };
+      check('接口自报的模型与指纹落盘：轨迹逐轮带 servedModel / systemFingerprint；run.json 与 manifest 的 served 都是 fake → fake-model-x、指纹 1 个、报了的轮次 = 轮数、没报的 0；manifest.sampling 记 fake × core 没发任何采样字段（9 项都是供应商默认值）',
+        turns >= 2 && plain.trials[0]?.status === 'pass' && plain.served != null && JSON.stringify(plain.served) === JSON.stringify(oneServed) && JSON.stringify(plainMf.served) === JSON.stringify(oneServed)
+        && plainTurns.length === turns && plainTurns.every((t) => t.servedModel === MODEL && t.systemFingerprint === FINGERPRINT) === true
+        && plainMf.sampling?.['fake|core'] != null && Object.keys(plainMf.sampling['fake|core'].sent).length === 0 && plainMf.sampling['fake|core'].notSent.length === 9,
+        `turns=${turns} run=${JSON.stringify(plain.served)} manifest=${JSON.stringify(plainMf.served)} trace=${JSON.stringify(plainTurns.map((t) => [t.servedModel, t.systemFingerprint]))} sampling=${JSON.stringify(plainMf.sampling)}`);
+      const plainMatrix = await read('matrix', 'e2e-served');
+      check('矩阵（单模型、单指纹）：印一行"接口自报的模型：fake → fake-model-x；指纹 fp_fake_0001"，不带 ⚠',
+        plainMatrix.includes(`接口自报的模型：fake → ${MODEL}；指纹 ${FINGERPRINT}`) && !plainMatrix.includes('自报的模型不止一个'), side(plainMatrix));
+
+      // 跑到一半供应商换了模型：第 2 个响应起 model 与 system_fingerprint 都变了
+      const sw = await runOne('e2e-served-switch', 'served-switch');
+      const swMatrix = await read('matrix', 'e2e-served-switch');
+      const swShow = await read('show', 'e2e-served-switch');
+      const swJson = await cli(['matrix', '--root', D, '--run', 'e2e-served-switch', '--json'], baseEnv);
+      const swInspect = (await cli(['inspect', '--root', D, '--run', 'e2e-served-switch'], baseEnv)).out;
+      const swMd = (await cli(['export', '--root', D, '--run', 'e2e-served-switch', '--format', 'md'], baseEnv)).out;
+      check('跑到一半接口自报的模型变了（第 2 个响应起换模型名与指纹）：run.json 记下两个模型名、两个指纹（轮数照旧、没报的 0）；矩阵、inspect、Markdown 导出都带 ⚠"接口自报的模型不止一个"；show 在换模型的那一轮点出来',
+        sw.served != null && JSON.stringify(sw.served) === JSON.stringify({ models: { fake: [MODEL, SERVED_SWITCHED.model] }, fingerprints: [FINGERPRINT, SERVED_SWITCHED.system_fingerprint].sort(), reported: turns, unreported: 0 })
+        && swMatrix.includes('⚠ 这次运行里接口自报的模型不止一个——供应商中途换了模型（或指纹变了），结果不能混在一起读。接口自报的模型：fake → fake-model-x、fake-model-x-2026-12-30；指纹 fp_fake_0001、fp_fake_0002')
+        && swInspect.includes('⚠ 这次运行里接口自报的模型不止一个') && swMd.includes('- ⚠ 这次运行里接口自报的模型不止一个')
+        && swShow.includes(`⚠ 这一轮接口自报的模型变成了 ${SERVED_SWITCHED.model}（上一轮是 ${MODEL}）——供应商中途换了模型`),
+        `run=${JSON.stringify(sw.served)} matrix=${side(swMatrix)} inspect=${side(swInspect)} md=${side(swMd)} show=${side(swShow)}`);
+      type JsonCell = { ci?: [number, number] | null; ciByCase?: [number, number] | null; allPass?: number; allFail?: number; mixed?: number };
+      const swData = (() => { try { return (JSON.parse(swJson.out) as { data: { served: ServedInfo | null; sampling: Record<string, SamplingInfo> | null; cells: JsonCell[] } }).data; } catch { return null; } })();
+      const cell0 = swData?.cells[0];
+      // matrix --json（读 JSON 的调用方）：格子里带聚类区间与全过 / 全败，运行的 served 与采样参数也在——与文本看到的是同一份结论
+      check('matrix --json 带上仪器与分辨力：data.served（两个模型名）、data.sampling、每格的 ciByCase / allPass / allFail / mixed；聚类区间不窄于按轮次的那个',
+        swData != null && JSON.stringify(swData.served?.models.fake) === JSON.stringify([MODEL, SERVED_SWITCHED.model]) && swData.sampling?.['fake|core']?.notSent.length === 9
+        && cell0?.ciByCase != null && cell0.ci != null && cell0.ciByCase[0] <= cell0.ci[0] && cell0.ciByCase[1] >= cell0.ci[1] && cell0.allPass === 1 && cell0.allFail === 0 && cell0.mixed === 0,
+        `served=${JSON.stringify(swData?.served)} cells=${JSON.stringify(cell0)}`);
+      const fp = await runOne('e2e-served-fp', 'served-fp-v2');
+      const fpMatrix = await read('matrix', 'e2e-served-fp');
+      check('整场是另一个指纹（模型名没变）：run.json 只记新指纹；矩阵不带 ⚠（一次运行里只有一个模型）',
+        fp.served != null && JSON.stringify(fp.served) === JSON.stringify({ models: { fake: [MODEL] }, fingerprints: ['fp_fake_0009'], reported: turns, unreported: 0 })
+        && fpMatrix.includes(`接口自报的模型：fake → ${MODEL}；指纹 fp_fake_0009`) && !fpMatrix.includes('自报的模型不止一个'), `run=${JSON.stringify(fp.served)} matrix=${side(fpMatrix)}`);
+      const mute = await runOne('e2e-served-mute', 'served-mute');
+      const muteMatrix = await read('matrix', 'e2e-served-mute');
+      check('接口不报 model / 指纹：不编造——run.json 记 fake → 没有模型名、没报的轮次 = 轮数（登记的模型 id 还在，是个空数组）；轮次级同样是空的；矩阵说"接口没报模型名；接口没报的轮次 N 个"，不带 ⚠',
+        mute.served != null && JSON.stringify(mute.served) === JSON.stringify({ models: { fake: [] }, fingerprints: [], reported: 0, unreported: turns })
+        && JSON.stringify(mute.trials[0]?.metrics?.served) === JSON.stringify({ models: [], fingerprints: [], unreported: turns })
+        && muteMatrix.includes(`接口自报的模型：fake → 接口没报模型名；接口没报的轮次 ${turns} 个`) && !muteMatrix.includes('自报的模型不止一个'), `run=${JSON.stringify(mute.served)} matrix=${side(muteMatrix)}`);
+
+      const dSwitch = await diffOf('e2e-served', 'e2e-served-switch');
+      check('diff：target 中途换过模型 → 不可直接比较（退出 2），原因写明"接口自报的模型在一次运行里就不止一个"；"仪器"一行把两边的自报与采样都写出来',
+        dSwitch.code === 2 && /⚠ 不可直接比较/.test(dSwitch.out)
+        && dSwitch.out.includes('接口自报的模型在一次运行里就不止一个（base：fake-model-x（指纹 fp_fake_0001）；target：fake-model-x、fake-model-x-2026-12-30（指纹 fp_fake_0001、fp_fake_0002））：供应商中途换了模型，结果混了两个模型，通过率不可直接比')
+        && dSwitch.out.includes('仪器：接口自报的模型 fake-model-x（指纹 fp_fake_0001） → fake-model-x、fake-model-x-2026-12-30（指纹 fp_fake_0001、fp_fake_0002）；采样 ') && !dSwitch.out.includes('核不了'),
+        `code=${dSwitch.code} ${side(dSwitch.out)}`);
+      const dFp = await diffOf('e2e-served', 'e2e-served-fp');
+      check('diff：两次运行的指纹不同（模型名相同）→ 不可直接比较，原因写明"接口自报的指纹不同"；不说成"模型不同"',
+        dFp.code === 2 && dFp.out.includes('接口自报的指纹不同（fp_fake_0001 → fp_fake_0009）：模型或配置换了小版本，通过率不可直接比') && !dFp.out.includes('接口自报的模型不同') && !dFp.out.includes('核不了'), `code=${dFp.code} ${side(dFp.out)}`);
+      const dMute = await diffOf('e2e-served', 'e2e-served-mute');
+      check('diff：一边的接口不报模型名 → 说"核不了"，不说成"模型不同"（核不了的项不算原因；其余相同 → 仍可比，退出 0）',
+        dMute.code === 0 && dMute.out.includes('（核不了：接口自报的模型与指纹（target 的接口没报模型名，核不了））') && !dMute.out.includes('接口自报的模型不同') && !dMute.out.includes('不可直接比较'), `code=${dMute.code} ${side(dMute.out)}`);
+
+      // 采样参数：给回环模型的登记加上 requestDefaults，跑完改回去——看请求体里真的有、manifest 记得下、dry-run 说得清、diff 抓得到
+      const registryBefore = fs.readFileSync(registryFile, 'utf8');
+      const withSampling = JSON.parse(registryBefore) as { models: Array<{ id?: string; requestDefaults?: Record<string, unknown> }> };
+      for (const m of withSampling.models) if (m.id === 'fake') m.requestDefaults = { temperature: 0.3, top_p: 0.9 };
+      fs.writeFileSync(registryFile, JSON.stringify(withSampling, null, 2) + '\n');
+      let sLog: ReqLog[] = []; let sMf: ReturnType<typeof manifestOf> = {}; let drySampled = ''; let dSampling: { code: number; out: string } = { code: -1, out: '' };
+      try {
+        await runOne('e2e-sampling', 'replay');
+        sLog = reqs(); sMf = manifestOf('e2e-sampling');
+        drySampled = (await cli(['run', '--root', D, '--model', 'fake', '--agent', 'core', '--dry-run', '--case', MULTI], baseEnv)).out;
+        dSampling = await diffOf('e2e-served', 'e2e-sampling');
+      } finally { fs.writeFileSync(registryFile, registryBefore, 'utf8'); }
+      check('采样参数：登记里给 fake 加 requestDefaults（temperature 0.3、top_p 0.9）→ 请求体里真的带了这两个字段；manifest.sampling 记 fake|core 发了什么、没发什么；--dry-run 的"采样参数"行与之一致（付费前看得见是在哪个分布上跑）',
+        sLog.length > 0 && sLog.every((q) => q.extras.temperature === 0.3 && q.extras.top_p === 0.9) && JSON.stringify(sMf.sampling?.['fake|core']?.sent) === '{"temperature":0.3,"top_p":0.9}' && sMf.sampling?.['fake|core']?.notSent.length === 7
+        && drySampled.includes('采样参数：全部组合：temperature=0.3、top_p=0.9（没列出的采样字段没有随请求体发出，用的是供应商的默认值）'),
+        `server=${JSON.stringify(sLog.map((q) => [q.extras.temperature, q.extras.top_p]))} manifest=${JSON.stringify(sMf.sampling)} dry=${side(drySampled)}`);
+      check('diff：两次运行的采样参数不同 → 不可直接比较，原因写明哪个组合的哪个字段从没发变成了多少',
+        dSampling.code === 2 && /采样参数不同（fake\|core 的 temperature 未发 → 0\.3；fake\|core 的 top_p 未发 → 0\.9）：两次不是在同一个分布上跑的，通过率不可直接比/.test(dSampling.out) && !dSampling.out.includes('核不了'), `code=${dSampling.code} ${side(dSampling.out)}`);
     }
 
     lines.push('', '[2] 请求预算 + 并发（V1.8-01）');

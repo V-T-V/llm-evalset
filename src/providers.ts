@@ -7,7 +7,7 @@ import { isRec } from './jsonschema.ts';
 import { redactSecretShapes } from './secrets.ts';
 import { REJECTED_USAGE, type AttemptOutcome, type AttemptPos } from './ledger.ts';
 import { guardRefusal, isGuardedFetch, isLoopback, isNetGuardError } from './netguard.ts';
-import type { ModelConfig, Provider, ProviderResponse, Rec, RefTurn, Usage, WireMessage, WireTool, WireToolCall } from './types.ts';
+import type { ModelConfig, Provider, ProviderResponse, Rec, RefTurn, SamplingInfo, Usage, WireMessage, WireTool, WireToolCall } from './types.ts';
 
 export { Indeterminate };
 export { isLoopback } from './netguard.ts';
@@ -126,6 +126,20 @@ const outcomeOf = (e: Indeterminate): AttemptOutcome => {
   }
 };
 
+/** 请求体里与采样有关的字段（V1.19）：温度、top_p、种子、思考档位……发出去的照实记进清单，没发的就是供应商的默认值。
+ *  不记下来，日后没人说得清某次运行是不是在同一个分布上跑的 */
+export const SAMPLING_KEYS = ['temperature', 'top_p', 'top_k', 'seed', 'reasoning_effort', 'thinking', 'presence_penalty', 'frequency_penalty', 'stop'] as const;
+
+/** 某个「模型 × agent」组合实际随请求体发出的采样字段：agent 档案的 requestExtras 压过模型登记的 requestDefaults（与请求体的合并顺序一致） */
+export function samplingOf(model: Pick<ModelConfig, 'requestDefaults'> | null | undefined, extraBody: Rec = {}): SamplingInfo {
+  const sent: Rec = {};
+  for (const key of SAMPLING_KEYS) {
+    const v = extraBody[key] ?? model?.requestDefaults?.[key];
+    if (v !== undefined) sent[key] = v;
+  }
+  return { sent, notSent: SAMPLING_KEYS.filter((k) => !(k in sent)) };
+}
+
 /** OpenAI 兼容聊天接口（GLM / DeepSeek / Qwen / OpenAI / 本地 Ollama 等）。
  *  thinking 模型回的 reasoning_content 由 loop 逐轮回传，这里原样交出。 */
 export function createOpenAiCompat(model: ModelConfig, opts: OpenAiOptions = {}): Provider {
@@ -222,6 +236,10 @@ export function createOpenAiCompat(model: ModelConfig, opts: OpenAiOptions = {})
     const content = textOf(msg.content);
     const reasoning = String(msg.reasoning_content ?? '');
     const finishReason = String(choice.finish_reason ?? 'unknown');
+    // 接口自报的模型名与指纹（V1.19）：供应商在同一个模型名下静默升级，只有这里看得出来。没报就是 null（与"这个提供方不追踪"区分开）
+    const servedModel = typeof parsed.model === 'string' && parsed.model !== '' ? parsed.model : null;
+    const fpRaw = parsed.system_fingerprint ?? choice.system_fingerprint;
+    const systemFingerprint = typeof fpRaw === 'string' && fpRaw !== '' ? fpRaw : null;
     const usageRec = isRec(parsed.usage) ? parsed.usage : null;
     // 用量要可用，prompt_tokens 与 completion_tokens 都得是非负数；缺了或类型不对 → 用量未知（占位 0，带 unknown 标记）。
     // 不拿 0 冒充"没花钱"：否则费用闸算出 $0 永不触发、费用报表写 $0（2026-12-26 深度检查发现）。
@@ -245,7 +263,7 @@ export function createOpenAiCompat(model: ModelConfig, opts: OpenAiOptions = {})
     if (content === '' && toolCalls.length === 0 && reasoning === '' && !EMPTY_IS_RESULT.has(finishReason)) {
       throw new Indeterminate('empty', `${hostOf(base)} 返回了空响应（finish_reason=${finishReason}，但没有正文、没有工具调用，也没有思考内容）`, { usage: reported });
     }
-    return { content, reasoning, toolCalls, finishReason, usage: reported, attempts: 1, httpStatus: resp.status };
+    return { content, reasoning, toolCalls, finishReason, usage: reported, attempts: 1, httpStatus: resp.status, servedModel, systemFingerprint };
   };
 
   return {

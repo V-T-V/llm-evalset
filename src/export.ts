@@ -3,7 +3,7 @@
 // csv 的字符串字段经 csvText 文本化（V1.8-13）：以 = + - @ 开头的内容加单引号前缀，表格程序不会当公式执行；json 导出原样不动。
 import fs from 'node:fs';
 import path from 'node:path';
-import { haltBanner, priceNoteOf, renderMatrix, runBudgetNote, runStatusLabel, summarize, unknownAttemptsNote, usageBaseNote } from './report.ts';
+import { haltBanner, priceNoteOf, renderMatrix, runBudgetNote, runStatusLabel, servedLines, summarize, unknownAttemptsNote, usageBaseNote } from './report.ts';
 import { usdText } from './pricing.ts';
 import { idMismatch } from './run.ts';
 import type { RunRecord } from './types.ts';
@@ -71,6 +71,8 @@ export function exportJson(run: RunRecord, dir: string): string {
       cells: [...s.cells.values()].map((c) => ({
         model: c.model, agent: c.agent, trials: c.trials, judged: c.judged, passes: c.passes, indeterminate: c.indeterminate,
         pass1: c.pass1, passK: c.passK, passKDenominator: c.passKDenominator,
+        // 区间两份都带（V1.19）：按用例聚类的那个为准，按轮次算的那个偏窄；全过 / 全败 / 时好时坏的用例数一并给出
+        ciByCase: c.ciByCase, ciByTrial: c.ci, cases: c.byCase.size, allPass: c.allPass, allFail: c.allFail, mixed: c.mixed,
         requests: c.requests, retries: c.retries, evidenceLevel: c.level, levelReasons: c.levelReasons,
         usageUnknown: c.usageUnknown, abnormal: Object.fromEntries(c.abnormal),
       })),
@@ -104,6 +106,8 @@ export function exportMarkdown(run: RunRecord, dir: string): string {
     if (mismatch != null) { lines.push(`- ⚠ ${mismatch}`); manifest = null; }
   }
   if (manifest != null) lines.push(`- 实验清单：程序 v${String(manifest.programVersion)} · 结果格式 v${String(manifest.resultSchemaVersion)} · Node ${String(manifest.nodeVersion)} · 并发 ${String(manifest.concurrency)} · 重试上限 ${String(manifest.retries)}`);
+  // 接口自报的模型与指纹（V1.19）：登记里的模型名底下实际是哪个模型；一次运行里不止一个就点出来
+  for (const l of servedLines(run)) lines.push(`- ${l}`);
   lines.push('', '## 模型 × agent 矩阵', '', '```', renderMatrix(run), '```');
   const failed = run.trials.filter((t) => t.status === 'fail');
   lines.push('', '## 关键失败索引', '');

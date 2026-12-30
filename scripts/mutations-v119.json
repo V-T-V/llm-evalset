@@ -1,0 +1,282 @@
+[
+  {
+    "id": "v119-t-bisection-flipped",
+    "mode": "selftest",
+    "file": "src/stats.ts",
+    "from": "    if (ibeta(df / 2, 0.5, df / (df + mid * mid)) > tail) lo = mid; else hi = mid;",
+    "to": "    if (ibeta(df / 2, 0.5, df / (df + mid * mid)) > tail) hi = mid; else lo = mid;",
+    "expect": "t 分布临界值与出版表逐项一致"
+  },
+  {
+    "id": "v119-ci-z-instead-of-t",
+    "mode": "selftest",
+    "file": "src/stats.ts",
+    "from": "  const t = studentTCrit(0.95, n - 1);",
+    "to": "  const t = 1.96;",
+    "expect": "聚类区间：d5 的 pan-executor 形态"
+  },
+  {
+    "id": "v119-ci-degenerate-as-point",
+    "mode": "selftest",
+    "file": "src/stats.ts",
+    "from": "  if (spread === 0) return byCase;",
+    "to": "  if (spread === 0) return [share, share];",
+    "expect": "聚类区间：各用例结果完全一致"
+  },
+  {
+    "id": "v119-ci-repeat1-as-t",
+    "mode": "selftest",
+    "file": "src/stats.ts",
+    "from": "  if (n === 1 || total === n) return wilson(passes, total);\n",
+    "to": "",
+    "expect": "聚类区间：每条用例只判定一次"
+  },
+  {
+    "id": "v119-ci-not-widest",
+    "mode": "selftest",
+    "file": "src/stats.ts",
+    "from": "  return [Math.min(lo, byCase[0]), Math.max(hi, byCase[1])];",
+    "to": "  return [lo, hi];",
+    "expect": "聚类区间：用例之间比伯努利还齐"
+  },
+  {
+    "id": "v119-ci-cluster-ignored",
+    "mode": "selftest",
+    "file": "src/report.ts",
+    "from": "    cell.ciByCase = clusteredInterval([...cell.byCase.values()].map((arr) => [arr.reduce((s, x) => s + x, 0), arr.length]));",
+    "to": "    cell.ciByCase = cell.ci;",
+    "expect": "矩阵每格带聚类区间与全过 / 全败数"
+  },
+  {
+    "id": "v119-power-single-hidden",
+    "mode": "selftest",
+    "file": "src/report.ts",
+    "from": "      if (cell == null || cell.byCase.size === 0) continue;",
+    "to": "      if (cell == null || cell.byCase.size === 0 || s.models.length < 2) continue;",
+    "expect": "分辨力画像：单模型也报每格的全过"
+  },
+  {
+    "id": "v119-power-allpass-miscounted",
+    "mode": "selftest",
+    "file": "src/report.ts",
+    "from": "    cell.allPass = [...cell.byCase.values()].filter((arr) => arr.every((x) => x === 1)).length;",
+    "to": "    cell.allPass = [...cell.byCase.values()].filter((arr) => arr.every((x) => x === 0)).length;",
+    "expect": "分辨力画像的三个数各数各的"
+  },
+  {
+    "id": "v119-power-allfail-miscounted",
+    "mode": "selftest",
+    "file": "src/report.ts",
+    "from": "    cell.allFail = [...cell.byCase.values()].filter((arr) => arr.every((x) => x === 0)).length;",
+    "to": "    cell.allFail = [...cell.byCase.values()].filter((arr) => arr.every((x) => x === 1)).length;",
+    "expect": "分辨力画像的三个数各数各的"
+  },
+  {
+    "id": "v119-power-single-trial-as-flat",
+    "mode": "selftest",
+    "file": "src/report.ts",
+    "from": "        + (s.repeat < 2 ? '——每条用例只跑了 1 次，看不出哪条时好时坏（要重复 ≥2 次才分得出）'",
+    "to": "        + (s.repeat < 1 ? '——每条用例只跑了 1 次，看不出哪条时好时坏（要重复 ≥2 次才分得出）'",
+    "expect": "分辨力画像的三个数各数各的"
+  },
+  {
+    "id": "v119-compare-ceiling-swapped",
+    "mode": "selftest",
+    "file": "src/report.ts",
+    "from": "    if (ra === 1 && rb === 1) bothCeiling += 1; else if (ra === 0 && rb === 0) bothFloor += 1;",
+    "to": "    if (ra === 1 && rb === 1) bothFloor += 1; else if (ra === 0 && rb === 0) bothCeiling += 1;",
+    "expect": "配对比较：两边都全过 / 都全败的用例单列成天花板与地板"
+  },
+  {
+    "id": "v119-served-mixed-silent",
+    "mode": "selftest",
+    "file": "src/report.ts",
+    "from": "  const mixed = Object.values(served.models).some((l) => l.length > 1) || served.fingerprints.length > 1;",
+    "to": "  const mixed = false;",
+    "expect": "接口自报的模型汇总进清单"
+  },
+  {
+    "id": "v119-show-switch-silent",
+    "mode": "selftest",
+    "file": "src/report.ts",
+    "from": "      if (turn.servedModel != null && lastServed != null && turn.servedModel !== lastServed) lines.push(",
+    "to": "      if (turn.servedModel != null && lastServed != null && turn.servedModel === lastServed) lines.push(",
+    "expect": "show：一条轨迹里接口自报的模型变了就点出是哪一轮"
+  },
+  {
+    "id": "v119-served-parse-blind",
+    "mode": "selftest",
+    "file": "src/providers.ts",
+    "from": "    const servedModel = typeof parsed.model === 'string' && parsed.model !== '' ? parsed.model : null;",
+    "to": "    const servedModel = null;",
+    "expect": "接口自报的模型与指纹：顶层的 model"
+  },
+  {
+    "id": "v119-fingerprint-choice-ignored",
+    "mode": "selftest",
+    "file": "src/providers.ts",
+    "from": "    const fpRaw = parsed.system_fingerprint ?? choice.system_fingerprint;",
+    "to": "    const fpRaw = parsed.system_fingerprint;",
+    "expect": "接口自报的模型与指纹：顶层的 model"
+  },
+  {
+    "id": "v119-sampling-merge-ignores-extras",
+    "mode": "selftest",
+    "file": "src/providers.ts",
+    "from": "    const v = extraBody[key] ?? model?.requestDefaults?.[key];",
+    "to": "    const v = model?.requestDefaults?.[key];",
+    "expect": "采样字段：登记的 requestDefaults 与档案的 requestExtras 合并"
+  },
+  {
+    "id": "v119-sampling-key-dropped",
+    "mode": "selftest",
+    "file": "src/providers.ts",
+    "from": "'top_k', 'seed', 'reasoning_effort'",
+    "to": "'top_k', 'reasoning_effort'",
+    "expect": "采样字段：登记的 requestDefaults 与档案的 requestExtras 合并"
+  },
+  {
+    "id": "v119-loop-turn-drops-served",
+    "mode": "selftest",
+    "file": "src/loop.ts",
+    "from": "      ...(resp.servedModel !== undefined ? { servedModel: resp.servedModel } : {}),\n",
+    "to": "",
+    "expect": "接口自报的模型与指纹：逐轮记进轨迹"
+  },
+  {
+    "id": "v119-loop-unreported-miscounted",
+    "mode": "selftest",
+    "file": "src/loop.ts",
+    "from": "      if (resp.servedModel == null && resp.systemFingerprint == null) servedUnreported += 1;",
+    "to": "",
+    "expect": "接口自报的模型与指纹：逐轮记进轨迹"
+  },
+  {
+    "id": "v119-served-untracked-leak",
+    "mode": "selftest",
+    "file": "src/loop.ts",
+    "from": "servedNote = (): Pick<Observation, 'served'> => (servedTracked ? {",
+    "to": "servedNote = (): Pick<Observation, 'served'> => (true ? {",
+    "expect": "接口自报的模型与指纹：逐轮记进轨迹"
+  },
+  {
+    "id": "v119-run-served-blank-model-dropped",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "    const names = (models[t.model] ??= new Set<string>());",
+    "to": "    const names = (models[t.model] ?? new Set<string>());",
+    "expect": "接口自报的模型汇总进清单"
+  },
+  {
+    "id": "v119-manifest-sampling-unrecorded",
+    "mode": "selftest",
+    "file": "src/run.ts",
+    "from": "    sampling: samplingOfPlan(plan),\n",
+    "to": "",
+    "expect": "manifest 记下每个「模型 × agent」组合实际发出的采样字段"
+  },
+  {
+    "id": "v119-run-served-not-summarized",
+    "mode": "preflight",
+    "file": "src/run.ts",
+    "from": "  const served = servedOf(trials);",
+    "to": "  const served = null;",
+    "expect": "接口自报的模型与指纹落盘"
+  },
+  {
+    "id": "v119-diff-served-mixed-ignored",
+    "mode": "selftest",
+    "file": "src/diff.ts",
+    "from": "  if (servedMixed(servedB) || servedMixed(servedT)) {",
+    "to": "  if (servedB.fingerprints.length > 9 && servedT.fingerprints.length > 9) {",
+    "expect": "仪器核对：接口自报的模型名不同"
+  },
+  {
+    "id": "v119-diff-served-name-ignored",
+    "mode": "selftest",
+    "file": "src/diff.ts",
+    "from": "    } else if (servedNames(servedB) !== servedNames(servedT)) {",
+    "to": "    } else if (false && servedNames(servedB) !== servedNames(servedT)) {",
+    "expect": "仪器核对：接口自报的模型名不同"
+  },
+  {
+    "id": "v119-diff-fingerprint-ignored",
+    "mode": "selftest",
+    "file": "src/diff.ts",
+    "from": "    } else if (servedB.fingerprints.length > 0 && servedT.fingerprints.length > 0 && servedB.fingerprints.join('、') !== servedT.fingerprints.join('、')) {",
+    "to": "    } else if (false) {",
+    "expect": "仪器核对：接口自报的模型名不同"
+  },
+  {
+    "id": "v119-diff-blind-as-different",
+    "mode": "selftest",
+    "file": "src/diff.ts",
+    "from": "    } else if (servedNames(servedB) === NO_NAME || servedNames(servedT) === NO_NAME) {",
+    "to": "    } else if (false) {",
+    "expect": "仪器核对：一边的接口不报模型名"
+  },
+  {
+    "id": "v119-diff-sampling-ignored",
+    "mode": "selftest",
+    "file": "src/diff.ts",
+    "from": "    if (changed.length > 0) {",
+    "to": "    if (changed.length < 0) {",
+    "expect": "仪器核对：采样参数不同"
+  },
+  {
+    "id": "v119-export-cluster-as-trial",
+    "mode": "selftest",
+    "file": "src/export.ts",
+    "from": "        ciByCase: c.ciByCase, ciByTrial: c.ci,",
+    "to": "        ciByCase: c.ci, ciByTrial: c.ci,",
+    "expect": "JSON 导出把两份区间与全过 / 全败数都带出去"
+  },
+  {
+    "id": "v119-matrix-json-power-dropped",
+    "mode": "selftest",
+    "file": "llm-evalset.ts",
+    "from": "  allPass: c.allPass, allFail: c.allFail, mixed: c.mixed,\n",
+    "to": "",
+    "expect": "matrix --json：每格带证据等级与请求数"
+  },
+  {
+    "id": "v119-matrix-json-cluster-as-trial",
+    "mode": "selftest",
+    "file": "llm-evalset.ts",
+    "from": "  pass1: c.pass1, ci: c.ci, ciByCase: c.ciByCase, passK: c.passK,",
+    "to": "  pass1: c.pass1, ci: c.ci, passK: c.passK,",
+    "expect": "matrix --json：每格带证据等级与请求数"
+  },
+  {
+    "id": "v119-matrix-json-served-dropped",
+    "mode": "selftest",
+    "file": "llm-evalset.ts",
+    "from": "        served: loaded.run.served ?? null,\n",
+    "to": "",
+    "expect": "matrix --json：每格带证据等级与请求数"
+  },
+  {
+    "id": "v119-dryrun-sampling-line-removed",
+    "mode": "preflight",
+    "file": "llm-evalset.ts",
+    "from": "out(`采样参数：${samplingLine(plan)}。`);",
+    "to": "",
+    "expect": "采样参数：登记里给 fake 加 requestDefaults"
+  },
+  {
+    "id": "v119-inspect-served-removed",
+    "mode": "preflight",
+    "file": "src/history.ts",
+    "from": "lines.push(...servedLines(run).map((l) => `  ${l}`));",
+    "to": "",
+    "expect": "跑到一半接口自报的模型变了"
+  },
+  {
+    "id": "v119-export-md-served-removed",
+    "mode": "preflight",
+    "file": "src/export.ts",
+    "from": "for (const l of servedLines(run)) lines.push(`- ${l}`);",
+    "to": "",
+    "expect": "跑到一半接口自报的模型变了"
+  }
+]

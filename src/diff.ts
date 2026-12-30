@@ -6,7 +6,8 @@
 // 交集为空、或交集里有一边全是未定 → 无从比较（comparable=false），不生成任何改善 / 退化结论。
 import { runStatusLabel } from './report.ts';
 import { usdText } from './pricing.ts';
-import type { RunRecord } from './types.ts';
+import { isRec } from './jsonschema.ts';
+import type { RunRecord, SamplingInfo, ServedInfo } from './types.ts';
 
 type Trials = RunRecord['trials'];
 
@@ -15,6 +16,8 @@ export interface DiffData {
   comparable: boolean; reasons: string[];
   /** 哪一边没有跑完（中断 / 熔断 / 被硬杀）：逐边说明，差异可能只是因为没跑完 */
   incomplete: string[];
+  /** 想核而核不了的仪器项（V1.19）：接口自报的模型与指纹、采样参数——有一边没有记录 */
+  unchecked: string[];
   /** 实验范围核对结果 */
   scope: {
     models: { common: string[]; added: string[]; removed: string[] };
@@ -28,6 +31,9 @@ export interface DiffData {
     program: { base: string | null; target: string | null };
     source: { base: string | null; target: string | null };
     pricing: { base: string | null; target: string | null };
+    /** 接口自报的模型与指纹、实际发出的采样字段（V1.19）：null = 那一边没有记录 */
+    served: { base: string | null; target: string | null };
+    sampling: { base: string | null; target: string | null };
     /** 共同范围内两边的轮次数（含未定） */
     baseTrials: number; targetTrials: number;
   };
@@ -45,7 +51,7 @@ export interface DiffData {
 }
 
 /** manifest 里的版本信息（loadRun 读出来的实验清单；旧结果没有） */
-export interface DiffMeta { programVersion?: unknown; source?: unknown; pricing?: unknown }
+export interface DiffMeta { programVersion?: unknown; source?: unknown; pricing?: unknown; sampling?: unknown }
 
 const rateOf = (trials: Trials): number | null => {
   const judged = trials.filter((t) => t.status !== 'indeterminate');
@@ -57,14 +63,43 @@ const incompleteOf = (run: RunRecord): string[] => (run.status != null && run.st
 const diffSets = (b: string[], t: string[]): { common: string[]; added: string[]; removed: string[] } => ({
   common: b.filter((x) => t.includes(x)), added: t.filter((x) => !b.includes(x)), removed: b.filter((x) => !t.includes(x)),
 });
-const metaOf = (m: DiffMeta | null | undefined): { program: string | null; source: string | null; pricing: string | null } => ({
+const metaOf = (m: DiffMeta | null | undefined): { program: string | null; source: string | null; pricing: string | null; sampling: Record<string, SamplingInfo> | null } => ({
   program: typeof m?.programVersion === 'string' ? m.programVersion : null,
   source: m?.source != null && typeof m.source === 'object' && typeof (m.source as { digest?: unknown }).digest === 'string' ? (m.source as { digest: string }).digest : null,
   pricing: m?.pricing != null && typeof m.pricing === 'object' && typeof (m.pricing as { checkedAt?: unknown }).checkedAt === 'string' ? (m.pricing as { checkedAt: string }).checkedAt : null,
+  sampling: isRec(m?.sampling) ? (m.sampling as Record<string, SamplingInfo>) : null,
 });
 const list = (xs: string[]): string => `${xs.length} 条（${xs.slice(0, 5).join('、')}${xs.length > 5 ? '…' : ''}）`;
 const names = (xs: string[]): string => (xs.length === 0 ? '—' : xs.join('、'));
 const short = (digest: string): string => digest.slice(0, 12);
+
+// 仪器核对（V1.19）：登记里的模型名底下实际是哪个模型（接口自报的 model / system_fingerprint）、请求是在哪个分布上发的（采样字段）。
+// 供应商在同一个模型名下静默升级、或两次运行的温度不一样，差异就不是模型能力的差异
+const NO_NAME = '（接口没报模型名）';
+const servedNames = (s: ServedInfo): string => Object.values(s.models).flat().sort().join('、') || NO_NAME;
+const servedMixed = (s: ServedInfo): boolean => Object.values(s.models).some((l) => l.length > 1) || s.fingerprints.length > 1;
+const describeServed = (s: ServedInfo | null): string | null => (s == null ? null
+  : `${servedNames(s)}${s.fingerprints.length > 0 ? `（指纹 ${s.fingerprints.join('、')}）` : ''}${s.unreported > 0 ? `；接口没报的轮次 ${s.unreported} 个` : ''}`);
+const describeSampling = (map: Record<string, SamplingInfo> | null): string | null => {
+  if (map == null) return null;
+  const groups = new Map<string, string[]>();
+  for (const [combo, info] of Object.entries(map)) {
+    const key = Object.entries(info.sent).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' ') || '采样字段都没发（供应商默认）';
+    groups.set(key, [...(groups.get(key) ?? []), combo]);
+  }
+  return [...groups].map(([key, combos]) => `${key}（${combos.join('、')}）`).join('；');
+};
+const samplingDiff = (b: Record<string, SamplingInfo>, t: Record<string, SamplingInfo>): string[] => {
+  const out: string[] = [];
+  for (const combo of [...new Set([...Object.keys(b), ...Object.keys(t)])].sort()) {
+    const sb = b[combo]?.sent ?? {}; const st = t[combo]?.sent ?? {};
+    for (const key of [...new Set([...Object.keys(sb), ...Object.keys(st)])].sort()) {
+      const vb = key in sb ? JSON.stringify(sb[key]) : '未发'; const vt = key in st ? JSON.stringify(st[key]) : '未发';
+      if (vb !== vt) out.push(`${combo} 的 ${key} ${vb} → ${vt}`);
+    }
+  }
+  return out;
+};
 
 export function diffRuns(base: RunRecord, target: RunRecord, meta: { base?: DiffMeta | null; target?: DiffMeta | null } = {}): DiffData {
   const reasons: string[] = [];
@@ -96,6 +131,31 @@ export function diffRuns(base: RunRecord, target: RunRecord, meta: { base?: Diff
     configChanges.push(`重试上限 ${base.retries ?? '未知'} → ${target.retries ?? '未知'}`);
     reasons.push(`重试上限不同（${base.retries ?? '未知'} → ${target.retries ?? '未知'}）：临时故障被原谅的次数不同，通过率不可直接比`);
   }
+  // 仪器核对（V1.19）：两边都记了才比；有一边没记（V1.19 之前的结果、接口不报、被硬杀后没有 manifest）就说核不了，不装作核过
+  const unchecked: string[] = [];
+  const servedB = base.served ?? null; const servedT = target.served ?? null;
+  const samplingB = mb.sampling; const samplingT = mt.sampling;
+  if (servedB != null && servedT != null) {
+    if (servedMixed(servedB) || servedMixed(servedT)) {
+      reasons.push(`接口自报的模型在一次运行里就不止一个（base：${describeServed(servedB)}；target：${describeServed(servedT)}）：供应商中途换了模型，结果混了两个模型，通过率不可直接比`);
+    } else if (servedNames(servedB) === NO_NAME || servedNames(servedT) === NO_NAME) {
+      // 有一边的接口不报模型名：无从核对，不装作核过，也不说成"模型不同"
+      unchecked.push(`接口自报的模型与指纹（${servedNames(servedB) === NO_NAME ? 'base' : 'target'} 的接口没报模型名，核不了）`);
+    } else if (servedNames(servedB) !== servedNames(servedT)) {
+      configChanges.push(`接口自报的模型 ${servedNames(servedB)} → ${servedNames(servedT)}`);
+      reasons.push(`接口自报的模型不同（${servedNames(servedB)} → ${servedNames(servedT)}）：供应商在同一个模型名下换了模型，通过率不可直接比`);
+    } else if (servedB.fingerprints.length > 0 && servedT.fingerprints.length > 0 && servedB.fingerprints.join('、') !== servedT.fingerprints.join('、')) {
+      configChanges.push(`接口指纹 ${servedB.fingerprints.join('、')} → ${servedT.fingerprints.join('、')}`);
+      reasons.push(`接口自报的指纹不同（${servedB.fingerprints.join('、')} → ${servedT.fingerprints.join('、')}）：模型或配置换了小版本，通过率不可直接比`);
+    }
+  } else unchecked.push(`接口自报的模型与指纹（${servedB == null ? 'base' : 'target'} 是 V1.19 之前的结果或接口不报，没有这一项）`);
+  if (samplingB != null && samplingT != null) {
+    const changed = samplingDiff(samplingB, samplingT);
+    if (changed.length > 0) {
+      configChanges.push(`采样参数 ${changed.slice(0, 2).join('、')}${changed.length > 2 ? '…' : ''}`);
+      reasons.push(`采样参数不同（${changed.slice(0, 3).join('；')}${changed.length > 3 ? '…' : ''}）：两次不是在同一个分布上跑的，通过率不可直接比`);
+    }
+  } else unchecked.push(`采样参数（${samplingB == null ? 'base' : 'target'} 没有 manifest，没有这一项）`);
 
   // 共同范围：共同模型 × 共同 agent × 共同用例（两边都跑过的轮次）
   const inScope = (run: RunRecord): Trials => {
@@ -156,9 +216,11 @@ export function diffRuns(base: RunRecord, target: RunRecord, meta: { base?: Diff
   return {
     base: base.runId, target: target.runId, comparable: reasons.length === 0, reasons,
     incomplete: [...incompleteOf(base), ...incompleteOf(target)],
+    unchecked,
     scope: {
       models, agents, cases: { common: cases.common.length, added: caseIdsOf(cases.added), removed: caseIdsOf(cases.removed) }, repeat: { base: base.repeat, target: target.repeat },
       changedAgents, uncheckedAgents, program: { base: mb.program, target: mt.program }, source: { base: mb.source, target: mt.source }, pricing: { base: mb.pricing, target: mt.pricing },
+      served: { base: describeServed(servedB), target: describeServed(servedT) }, sampling: { base: describeSampling(samplingB), target: describeSampling(samplingT) },
       baseTrials: sb.length, targetTrials: st.length,
     },
     caseLevel: { compared: both + passToFail.length + failToPass.length + stillFail, both, passToFail, failToPass, stillFail },
@@ -181,6 +243,8 @@ export function renderDiff(d: DiffData): string[] {
     + `用例 共同 ${s.cases.common} 条 · 新增 ${names(s.cases.added)} · 缺少 ${names(s.cases.removed)}；重复 ${s.repeat.base} 对 ${s.repeat.target}`);
   lines.push(`版本：程序 ${s.program.base == null ? '未知' : `v${s.program.base}`} → ${s.program.target == null ? '未知' : `v${s.program.target}`}；`
     + `源码摘要 ${s.source.base == null ? '未知' : short(s.source.base)} → ${s.source.target == null ? '未知' : short(s.source.target)}；价格表核对日期 ${s.pricing.base ?? '未知'} → ${s.pricing.target ?? '未知'}`);
+  lines.push(`仪器：接口自报的模型 ${s.served.base ?? '无记录'} → ${s.served.target ?? '无记录'}；采样 ${s.sampling.base ?? '无记录'} → ${s.sampling.target ?? '无记录'}`);
+  if (d.unchecked.length > 0) lines.push(`（核不了：${d.unchecked.join('；')}）`);
   if (s.changedAgents.length > 0) lines.push(`⚠ 档案或用例变过的 agent：${s.changedAgents.join('、')}`);
   if (s.uncheckedAgents.length > 0) lines.push(`（${s.uncheckedAgents.join('、')}：有一边是 V1.8 之前的结果，没有档案 / 用例摘要，无法核对测评是否变过）`);
   if (s.source.base === null || s.source.target === null) lines.push(`（源码摘要：${[s.source.base === null ? 'base' : '', s.source.target === null ? 'target' : ''].filter((x) => x !== '').join('、')} 没有记录——V1.8 之前的结果，程序是否变过无从核对）`);

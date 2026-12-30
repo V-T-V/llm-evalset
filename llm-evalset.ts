@@ -8,7 +8,8 @@ import path from 'node:path';
 import { ROOT, contractLine, loadRegistry } from './src/store.ts';
 import { driftAll, printableAnchor, validateAll } from './src/validate.ts';
 import { parseRegistry } from './src/schema.ts';
-import { DEFAULT_ABORT_AFTER, appendSegment, assumptionsLine, beginResumeSegment, buildPlan, closeOpenSegments, closeRun, describeUnknown, executeRun, extrasLine, loadRun, makeRunId, openRun, prepareResume, pricingOf, readStart, reserveRunId, resumeRefusal, RUN_ID, salvageRun, stampOf, timeoutLine, writeTrial, type Plan, type PlanInput, type ResumePlan, type RunControl, type RunOutcome, acquireRunLock, judgeLock, lockRefusal, lockStatus, realLockEnv, reclaimFailedOpen, releaseRunLock, resolveRunDir } from './src/run.ts';
+import { isRec } from './src/jsonschema.ts';
+import { DEFAULT_ABORT_AFTER, appendSegment, assumptionsLine, beginResumeSegment, buildPlan, closeOpenSegments, closeRun, describeUnknown, executeRun, extrasLine, loadRun, makeRunId, openRun, prepareResume, pricingOf, readStart, reserveRunId, resumeRefusal, RUN_ID, salvageRun, samplingLine, stampOf, timeoutLine, writeTrial, type Plan, type PlanInput, type ResumePlan, type RunControl, type RunOutcome, acquireRunLock, judgeLock, lockRefusal, lockStatus, realLockEnv, reclaimFailedOpen, releaseRunLock, resolveRunDir } from './src/run.ts';
 import { RequestLedger } from './src/ledger.ts';
 import { budgetNote, haltBanner, renderCompare, renderMatrix, renderShow, summarize } from './src/report.ts';
 import { DEFAULT_RETRIES, ORACLE_ID, isLoopback } from './src/providers.ts';
@@ -407,6 +408,8 @@ async function main(): Promise<number> {
       // 请求形态当着所有者摆出来：各 agent 实际用的超时、请求体里附带哪些字段（照被测 agent 的真实客户端抄的）
       out(`单次请求超时：${timeoutLine(plan.agents, timeoutMs)}。`);
       out(`请求体附带的字段：${extrasLine(plan.agents)}。`);
+      // 采样参数（V1.19）：温度、top_p、种子、思考档位哪些是随请求体发出去的，哪些用的是供应商的默认值
+      out(`采样参数：${samplingLine(plan)}。`);
       // 循环协议里哪些是没在真实客户端里核实过的测评台假设（V1.8-12）——付费前就要看见
       if (assumptionsLine(plan.agents) !== '') out(assumptionsLine(plan.agents));
       // 付费前先给 token 与费用粗估（上界口径；没登记价格、单价不可用、价格表读不出来的都写未知并给原因）——每批真实试测前要拿它定预算
@@ -564,6 +567,9 @@ async function main(): Promise<number> {
       return finishJson('matrix', '运行', 1, 1, 0, {
         runId: loaded.run.runId, repeat: loaded.run.repeat,
         cells: [...summary.cells.values()].filter((c) => agent == null || c.agent === agent).map(reportCell),
+        // 仪器（V1.19）：接口自报的模型与指纹（run.json）、随请求体发出的采样参数（manifest）——读 JSON 的调用方与看文本的人拿到同一份结论
+        served: loaded.run.served ?? null,
+        sampling: isRec(loaded.manifest?.sampling) ? loaded.manifest.sampling : null,
       });
     }
     out(renderMatrix(loaded.run, { agent: agent ?? undefined }));
@@ -688,12 +694,15 @@ async function main(): Promise<number> {
   return say(`不认识的命令：${cmd}`);
 }
 
-type CellLike = { model: string; agent: string; judged: number; passes: number; indeterminate: number; pass1: number | null; ci: [number, number] | null; passK: number | null; inputTokens: number; outputTokens: number; latencyMs: number; requests: number | null; retries: number | null; level: string; levelReasons: string[]; usageUnknown: number; abnormal: Map<string, number> };
+type CellLike = { model: string; agent: string; judged: number; passes: number; indeterminate: number; pass1: number | null; ci: [number, number] | null; ciByCase: [number, number] | null; passK: number | null; inputTokens: number; outputTokens: number; latencyMs: number; requests: number | null; retries: number | null; level: string; levelReasons: string[]; usageUnknown: number; abnormal: Map<string, number>; allPass: number; allFail: number; mixed: number };
 const reportCell = (c: CellLike) => ({
   model: c.model, agent: c.agent, judged: c.judged, passes: c.passes, indeterminate: c.indeterminate,
-  pass1: c.pass1, ci: c.ci, passK: c.passK, inputTokens: c.inputTokens, outputTokens: c.outputTokens, latencyMs: c.latencyMs,
+  // 区间（V1.19）：ciByCase 按用例聚类、为准；ci 按轮次算、偏窄，只作对照（字段名沿用，老调用方不断）
+  pass1: c.pass1, ci: c.ci, ciByCase: c.ciByCase, passK: c.passK, inputTokens: c.inputTokens, outputTokens: c.outputTokens, latencyMs: c.latencyMs,
   requests: c.requests, retries: c.retries, evidenceLevel: c.level, levelReasons: c.levelReasons,
   usageUnknown: c.usageUnknown, abnormal: Object.fromEntries(c.abnormal),
+  // 分辨力画像（V1.19）：全过 / 全败 / 时好时坏的用例数
+  allPass: c.allPass, allFail: c.allFail, mixed: c.mixed,
 });
 
 // 防假绿：命令还没跑完事件循环就空了（某个 await 悬空），进程会以 0 静默退出——这里把它变成退出码 1 与一句说明。

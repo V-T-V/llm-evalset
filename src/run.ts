@@ -12,16 +12,54 @@ import path from 'node:path';
 import { loadAgents, loadRegistry, loadSets } from './store.ts';
 import { parseAgent, parseCase, parseRegistry, registryProblems } from './schema.ts';
 import { runCase } from './loop.ts';
-import { DEFAULT_RETRIES, DEFAULT_TIMEOUT_MS, ORACLE_ID, createOpenAiCompat, createOracle, type AttemptHooks } from './providers.ts';
+import { DEFAULT_RETRIES, DEFAULT_TIMEOUT_MS, ORACLE_ID, createOpenAiCompat, createOracle, samplingOf, type AttemptHooks } from './providers.ts';
 import { CallBudget, type CarrySpent } from './budget.ts';
 import { judge } from './judge.ts';
 import { costWithRates, loadPricing, usableRates, type Rates } from './pricing.ts';
 import { EVALSET_VERSION } from './config.ts';
 import { RequestLedger, UNKNOWN_USAGE, duplicateLines, ledgerProblems, readLedger, type AttemptRef, type AttemptSlot, type LedgerSummary } from './ledger.ts';
 import { sourceRevision } from './revision.ts';
-import type { Agent, CaseDef, ModelConfig, Observation, Rec, RunBudgets, RunHalt, RunLedger, RunPricing, RunRecord, RunScope, RunSegment, RunStatus, SourceRevision, TrialRow, Usage } from './types.ts';
+import type { Agent, CaseDef, ModelConfig, Observation, Rec, RunBudgets, RunHalt, RunLedger, RunPricing, RunRecord, RunScope, RunSegment, RunStatus, SamplingInfo, ServedInfo, SourceRevision, TrialRow, Usage } from './types.ts';
 
 const uniq = (list: string[]): string[] => [...new Set(list)];
+
+/** 接口自报的模型与指纹汇总（V1.19）：按登记的模型 id 归并各轮次 metrics 里的自报名；没有任何一轮追踪过就是 null（旧结果、oracle 回放）。
+ *  reported = 报了的轮数（轮次里的模型调用数减去没报的） */
+export function servedOf(rows: TrialRow[]): ServedInfo | null {
+  const models: Record<string, Set<string>> = {};
+  const fingerprints = new Set<string>();
+  let reported = 0; let unreported = 0; let tracked = false;
+  for (const t of rows) {
+    const served = t.metrics?.served;
+    if (served == null) continue;
+    tracked = true;
+    // 登记过的每个模型 id 都有一项：接口一个名字都没报的是空数组（与轮次级一致）——读的人分得清"这个模型没报"和"没这个模型"
+    const names = (models[t.model] ??= new Set<string>());
+    for (const name of served.models) names.add(name);
+    for (const fp of served.fingerprints) fingerprints.add(fp);
+    unreported += served.unreported;
+    reported += Math.max(0, (t.metrics?.turns ?? served.unreported) - served.unreported);
+  }
+  if (!tracked) return null;
+  return { models: Object.fromEntries(Object.entries(models).map(([id, set]) => [id, [...set].sort()])), fingerprints: [...fingerprints].sort(), reported, unreported };
+}
+
+/** 每个「模型 × agent」组合实际随请求体发出的采样字段（V1.19）：不重跑就能回答"那次是在哪个分布上跑的"；没发的字段就是供应商的默认值 */
+export function samplingOfPlan(plan: Plan): Record<string, SamplingInfo> {
+  return Object.fromEntries(plan.models.flatMap((m) => plan.agents.map((a) => [`${m.id}|${a.id}`, samplingOf(m.cfg, a.agent.contract.protocol?.requestExtras ?? {})])));
+}
+
+/** dry-run 里"采样参数"那一行（V1.19）：每个「模型 × agent」组合实际随请求体发出的采样字段；没发的就是供应商的默认值 */
+export function samplingLine(plan: Plan): string {
+  const map = samplingOfPlan(plan);
+  const groups = new Map<string, string[]>();
+  for (const [combo, info] of Object.entries(map)) {
+    const key = Object.entries(info.sent).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join('、') || '采样字段都没发';
+    groups.set(key, [...(groups.get(key) ?? []), combo]);
+  }
+  const total = Object.keys(map).length;
+  return `${[...groups].map(([key, combos]) => `${combos.length === total ? '全部组合' : combos.join('、')}：${key}`).join('；')}（没列出的采样字段没有随请求体发出，用的是供应商的默认值）`;
+}
 const statusOf = (c: CaseDef): string => c.status ?? 'active';
 /** 运行 ID 只许这些字符：不含路径分隔符，也就不可能越出 results/ */
 export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,119}$/;
@@ -701,6 +739,10 @@ export interface Manifest {
   source?: SourceRevision;
   /** 这次续跑所有者明确接受了此前的未知用量（--accept-unknown-usage，V1.8 起） */
   acceptedUnknownUsage?: boolean;
+  /** 接口自报的模型名与指纹（V1.19 起；纯 oracle 回放与 V1.19 之前的结果没有） */
+  served?: ServedInfo;
+  /** 每个「模型 × agent」组合实际随请求体发出的采样字段（V1.19 起） */
+  sampling?: Record<string, SamplingInfo>;
 }
 
 /** 收尾：写 run.json 与 manifest.json；completed 才更新 latest-complete，其余状态只动 latest（"最近"不冒充"最近完整"）。
@@ -715,6 +757,7 @@ export function closeRun(root: string, runId: string, plan: Plan, outcome: RunOu
   // 开跑记录里没有单价（V1.8 之前开的运行）：费用按当前价格表折算，报表里明说"没有记下各模型用的单价"——不冒充开跑时记下的那一份
   const recorded = readStart(dir)?.pricing ?? null;
   const budgets: RunBudgets = { maxCalls: outcome.options.maxCalls, maxInputTokens: outcome.options.maxInputTokens, maxOutputTokens: outcome.options.maxOutputTokens, maxCost: outcome.options.maxCost };
+  const served = servedOf(trials);
   const run: RunRecord = {
     schemaVersion: 1, runId, createdAt, status, plannedTrials: plan.trials,
     ...(outcome.halt != null ? { halt: outcome.halt } : {}),
@@ -736,6 +779,8 @@ export function closeRun(root: string, runId: string, plan: Plan, outcome: RunOu
     source: sourceRevision(root),
     scope: scopeOf(plan),
     ...(outcome.acceptedUnknownUsage === true ? { acceptedUnknownUsage: true } : {}),
+    // 接口自报的模型与指纹（V1.19）：跨运行比较据此判"供应商在同一个模型名下换没换模型"
+    ...(served != null ? { served } : {}),
   };
   writeJsonAtomic(path.join(dir, 'run.json'), run);
   // 实验清单：用了什么配置、跑了多久、什么版本——不重跑就能回答"这次结果是在什么条件下得到的"
@@ -760,6 +805,9 @@ export function closeRun(root: string, runId: string, plan: Plan, outcome: RunOu
     ...(run.pricing != null ? { pricing: run.pricing } : {}),
     ...(outcome.acceptedUnknownUsage === true ? { acceptedUnknownUsage: true } : {}),
     source: run.source,
+    // 接口自报的模型与指纹、实际发出的采样字段（V1.19）：不重跑就能回答"那次到底是哪个模型、在哪个分布上跑的"
+    ...(served != null ? { served } : {}),
+    sampling: samplingOfPlan(plan),
   };
   writeJsonAtomic(path.join(dir, 'manifest.json'), manifest);
   sweepTmp(dir);
@@ -844,6 +892,7 @@ export function recoverRun(root: string, runId: string): Recovered | null {
   const problems = ledgerProblems(dir, { segments }, onDisk.map((t) => t.row));
   // 被硬杀的运行没有 run.json：价格版本取 start.json 里记下的那一份（与收尾后的报表同一口径，V1.8-09）
   const recorded = start.pricing ?? null;
+  const servedRows = servedOf(rows.map((t) => t.row));
   const run: RunRecord = {
     schemaVersion: 1, runId, createdAt: start.createdAt, status: 'running', plannedTrials: planned,
     halt: { reason: 'interrupted', at: null,
@@ -859,6 +908,8 @@ export function recoverRun(root: string, runId: string): Recovered | null {
     ...ledgerFields(dir),
     ...(recorded != null ? { pricing: recorded, perModelRates: true } : {}),
     ...(plan != null ? { scope: scopeOf(plan) } : {}),
+    // 落了盘的轮次里接口自报过的模型与指纹照带（V1.19）：没收尾的运行也看得出供应商有没有中途换模型
+    ...(servedRows != null ? { served: servedRows } : {}),
   };
   return { run, start, plan, planProblem, rows, onDisk: onDisk.length, unreadable };
 }

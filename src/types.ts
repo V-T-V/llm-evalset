@@ -242,6 +242,10 @@ export interface ProviderResponse {
   usage: Usage;
   /** 这一轮实际发出的 HTTP 请求数（含重试）；oracle 回放恒为 0 */
   attempts: number;
+  /** 接口在响应里自报的模型名与指纹（V1.19）：供应商在同一个模型名下静默升级时，只有这里看得出来。
+   *  真实接口恒有这两项（没报就是 null）；oracle 回放与自测里的替身不带——不带 = 这个提供方不追踪 */
+  servedModel?: string | null;
+  systemFingerprint?: string | null;
 }
 
 export interface Provider {
@@ -279,6 +283,9 @@ export interface TurnRecord {
   ignored: Array<{ name: string; args: Rec }>;
   /** 这一轮没进历史、重问时附给模型的执行观察行（unknownTool: retry-feedback；其余协议没有这一项） */
   feedback?: string;
+  /** 这一轮接口自报的模型名与指纹（V1.19）：提供方不追踪的没有这两项 */
+  servedModel?: string | null;
+  systemFingerprint?: string | null;
 }
 
 export type LoopStatus = 'completed' | 'max_turns' | 'blocked' | 'error';
@@ -300,6 +307,8 @@ export interface Observation {
   /** 这条轨迹里出现过的非正常收尾原因（去重：length / sensitive / content_filter / model_context_window_exceeded…）。
    *  它们不改变判定——被截断、被过滤是模型在这份协议下的真实结果，由判据下结论；但矩阵要点明，免得把"输出上限不够"读成"模型不会" */
   abnormalFinish?: string[];
+  /** 这条轨迹里接口自报过的模型名与指纹（V1.19；去重）。只有提供方追踪这件事时才有；unreported = 响应里没带这些字段的轮数 */
+  served?: { models: string[]; fingerprints: string[]; unreported: number };
 }
 
 export interface Metrics extends Usage {
@@ -309,7 +318,18 @@ export interface Metrics extends Usage {
   /** 实际 HTTP 请求数与其中因重试多发出来的次数；旧结果（V1.1 之前）没有这两项——汇总时整格记 null（未知），不拿 0 冒充 */
   requests?: number;
   retries?: number;
+  /** 这一轮次里接口自报过的模型名与指纹（V1.19；去重）——提供方不追踪的没有。unreported = 响应里没带这些字段的轮数 */
+  served?: { models: string[]; fingerprints: string[]; unreported: number };
 }
+
+/** 接口自报的模型（V1.19）：供应商在同一个模型名下静默升级时，登记里的名字看不出来，响应里的 model / system_fingerprint 看得出来。
+ *  models：登记的模型 id → 这次运行里接口自报过的模型名（去重）；fingerprints：出现过的指纹；reported / unreported：报了与没报的轮次数。
+ *  V1.19 之前的结果与纯 oracle 回放没有这一项。 */
+export interface ServedInfo { models: Record<string, string[]>; fingerprints: string[]; reported: number; unreported: number }
+
+/** 采样参数（V1.19）：每个「模型 × agent」组合随请求体发出的与采样有关的字段（温度、top_p、种子、思考档位……）。
+ *  没发的字段就是供应商的默认值——notSent 列出来。 */
+export interface SamplingInfo { sent: Rec; notSent: string[] }
 
 // ---------- 判定与结果 ----------
 
@@ -466,4 +486,6 @@ export interface RunRecord {
   acceptedUnknownUsage?: boolean;
   /** 实验范围（V1.8 起）：各 agent 的档案 + 用例摘要，跨运行比较时核对"测的是不是同一份东西" */
   scope?: RunScope;
+  /** 接口自报的模型与指纹（V1.19 起）：同一个模型名下供应商换了模型，跨运行比较据此判不可比 */
+  served?: ServedInfo;
 }

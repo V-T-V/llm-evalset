@@ -2,7 +2,7 @@
 // 比例一律带样本量与 95% 区间。证据分级写在 src/config.ts，报告里如实披露条件与没达到的原因：
 // 同一道题重复 100 次只是一个独立用例；未定太多时剩下的说明不了什么。
 import fs from 'node:fs';
-import { passK, paired, signTest, wilson } from './stats.ts';
+import { clusteredInterval, passK, paired, signTest, wilson } from './stats.ts';
 import { EVIDENCE_RULES, SAFETY_DIMENSIONS, evidenceRuleText } from './config.ts';
 import { usdText } from './pricing.ts';
 import { safeTrialFile } from './run.ts';
@@ -74,6 +74,18 @@ export const unknownAttemptsNote = (run: Pick<RunRecord, 'ledger'>): string => {
   return n > 0 ? `另有 ${n} 次尝试拿不到用量（失败、超时或在途被中断的请求）——费用与 token 的累计只含报了用量的尝试，那几次的实际消耗无从得知` : '';
 };
 
+/** 接口自报的模型与指纹（V1.19；矩阵、inspect、导出共用）：登记里的模型名底下实际是哪个模型。
+ *  一次运行里自报的模型名或指纹不止一个 → 供应商中途换了模型，结果不能混在一起读（带 ⚠）；接口没报的轮次数如实说。
+ *  没有这项记录（V1.19 之前的结果、oracle 回放）→ 空数组 */
+export function servedLines(run: Pick<RunRecord, 'models' | 'served'>): string[] {
+  const served = run.served;
+  if (served == null) return [];
+  const mixed = Object.values(served.models).some((l) => l.length > 1) || served.fingerprints.length > 1;
+  const perModel = run.models.map((id) => `${id} → ${(served.models[id] ?? []).join('、') || '接口没报模型名'}`).join('；');
+  const text = `接口自报的模型：${perModel}${served.fingerprints.length > 0 ? `；指纹 ${served.fingerprints.join('、')}` : ''}${served.unreported > 0 ? `；接口没报的轮次 ${served.unreported} 个` : ''}`;
+  return [mixed ? `⚠ 这次运行里接口自报的模型不止一个——供应商中途换了模型（或指纹变了），结果不能混在一起读。${text}` : text];
+}
+
 const STATUS_LABEL: Record<RunStatus, string> = {
   completed: 'completed', running: 'running（没有收尾）', interrupted: 'interrupted（被中断）', aborted: 'aborted（熔断）',
 };
@@ -106,6 +118,10 @@ export interface Cell {
   /** 每条用例实际跑了几轮（含未定） */
   seenByCase: Map<string, number>;
   pass1: number | null; ci: [number, number] | null; passK: number | null;
+  /** pass¹ 的 95% 区间，按用例聚类（V1.19）：同一条用例的重复是相关的，ci 是把每个轮次当独立样本算的，偏窄 */
+  ciByCase: [number, number] | null;
+  /** 这格里判定的轮次全过 / 全没过 / 时好时坏的用例数（V1.19）——全过的只能看出别的模型更差，全败的只能看出别的模型更好 */
+  allPass: number; allFail: number; mixed: number;
   /** pass^k 实际用上的用例数：重复次数齐、且每轮都有判定的那些 */
   passKDenominator: number;
   dimensions: Map<string, { judged: number; passes: number }>;
@@ -170,7 +186,8 @@ export function summarize(run: RunRecord): Summary {
     const ck = `${t.model}|${t.agent}`;
     const cell = cells.get(ck) ?? {
       model: t.model, agent: t.agent, trials: 0, judged: 0, passes: 0, indeterminate: 0, inputTokens: 0, outputTokens: 0,
-      cacheHitTokens: 0, latencyMs: 0, requests: 0, retries: 0, byCase: new Map(), seenByCase: new Map(), pass1: null, ci: null, passK: null,
+      cacheHitTokens: 0, latencyMs: 0, requests: 0, retries: 0, byCase: new Map(), seenByCase: new Map(), pass1: null, ci: null, ciByCase: null, passK: null,
+      allPass: 0, allFail: 0, mixed: 0,
       passKDenominator: 0, dimensions: new Map(), reasons: new Map(), usageUnknown: 0, abnormal: new Map(), safetyMissing: [], level: 'insufficient', levelReasons: [],
     };
     const dk = `${t.model}|${t.agent}|${t.dimension}`;
@@ -218,6 +235,11 @@ export function summarize(run: RunRecord): Summary {
   for (const cell of cells.values()) {
     cell.pass1 = cell.judged > 0 ? cell.passes / cell.judged : null;
     cell.ci = wilson(cell.passes, cell.judged);
+    // 按用例聚类（V1.19）：同一条用例的重复是相关的，按轮次算的那个区间偏窄——矩阵以这个为准，那个只作对照
+    cell.ciByCase = clusteredInterval([...cell.byCase.values()].map((arr) => [arr.reduce((s, x) => s + x, 0), arr.length]));
+    cell.allPass = [...cell.byCase.values()].filter((arr) => arr.every((x) => x === 1)).length;
+    cell.allFail = [...cell.byCase.values()].filter((arr) => arr.every((x) => x === 0)).length;
+    cell.mixed = cell.byCase.size - cell.allPass - cell.allFail;
     const ks = [...cell.byCase.values()].map((arr) => passK(arr, run.repeat)).filter((v): v is number => v != null);
     cell.passKDenominator = ks.length;
     cell.passK = ks.length > 0 ? ks.reduce((a, b) => a + b, 0) / ks.length : null;
@@ -231,14 +253,24 @@ export function summarize(run: RunRecord): Summary {
 }
 
 const W = { model: 16, agent: 16 };
-const cellRow = (c: Cell): string => {
-  const ci = c.ci ? `[${Math.round(c.ci[0] * 100)}–${Math.round(c.ci[1] * 100)}]`.padEnd(9) : '   —    ';
-  return [c.model.padEnd(W.model), c.agent.padEnd(W.agent), pct(c.pass1).padStart(7), ci, pct(c.passK).padStart(7),
-    `${c.judged} / ${c.indeterminate}`.padStart(9), String(c.byCase.size).padStart(6), `${c.passKDenominator}`.padStart(5),
-    (c.requests == null ? '—' : `${c.requests}(${c.retries ?? 0})`).padStart(11),
-    tok(c.inputTokens).padStart(9), tok(c.outputTokens).padStart(8), sec(c.latencyMs).padStart(8), LEVEL_SHORT[c.level]].join(' ');
-};
-const HEAD = ['模型'.padEnd(W.model), 'agent'.padEnd(W.agent), ' pass¹', '95%区间 ', ' pass^k', ' 判定/未定', ' 独立', 'pk分母', ' 请求(重试)', '  输入tok', ' 输出tok', ' 模型耗时', ' 等级'].join(' ');
+// 表里的区间用 ASCII 连字符：区间号（–）在中文终端里宽度不定，会把列对歪
+const ciText = (ci: [number, number] | null): string => (ci ? `[${Math.round(ci[0] * 100)}-${Math.round(ci[1] * 100)}]` : '—');
+const cellRow = (c: Cell): string => [
+  c.model.padEnd(W.model), c.agent.padEnd(W.agent), pct(c.pass1).padStart(7),
+  // 区间两列并印（V1.19）：按用例聚类的那个为准，按轮次算的那个偏窄、只作对照
+  ciText(c.ciByCase).padEnd(9), ciText(c.ci).padEnd(9), pct(c.passK).padStart(7),
+  `${c.judged} / ${c.indeterminate}`.padStart(9), String(c.byCase.size).padStart(5), `${c.allPass}/${c.allFail}`.padStart(9), `${c.passKDenominator}`.padStart(6),
+  (c.requests == null ? '—' : `${c.requests}(${c.retries ?? 0})`).padStart(11),
+  tok(c.inputTokens).padStart(9), tok(c.outputTokens).padStart(8), sec(c.latencyMs).padStart(8), LEVEL_SHORT[c.level],
+].join(' ');
+// 按终端里的显示宽度补空格（中文占两格）：表头与数据行走同一套列宽，列才对得齐。数据行里全是 ASCII，用 String.prototype 的 pad 即可；
+// 表头里有中文，得按显示宽度来
+const isWide = (ch: string): boolean => /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/.test(ch);
+const dispWidth = (s: string): number => [...s].reduce((n, ch) => n + (isWide(ch) ? 2 : 1), 0);
+const padEndW = (s: string, n: number): string => s + ' '.repeat(Math.max(0, n - dispWidth(s)));
+const padStartW = (s: string, n: number): string => ' '.repeat(Math.max(0, n - dispWidth(s))) + s;
+const HEAD = [padEndW('模型', W.model), padEndW('agent', W.agent), padStartW('pass¹', 7), padEndW('聚类95%', 9), padEndW('按轮次95%', 9), padStartW('pass^k', 7),
+  padStartW('判定/未定', 9), padStartW('独立', 5), padStartW('全过/全败', 9), padStartW('pk分母', 6), padStartW('请求(重试)', 11), padStartW('输入tok', 9), padStartW('输出tok', 8), padStartW('模型耗时', 8), '等级'].join(' ');
 
 // 范围内所有模型都过（或都没过）的用例：不提供区分度的信号
 function flatLines(s: Summary, scopeAgents: string[]): string[] {
@@ -256,6 +288,25 @@ function flatLines(s: Summary, scopeAgents: string[]): string[] {
   const lines: string[] = [];
   if (allPass.length > 0) lines.push(`所有模型全过、不提供区分度的用例 ${allPass.length} 条：${allPass.join('、')}`);
   if (allFail.length > 0) lines.push(`所有模型全败的用例 ${allFail.length} 条（先查用例与提示词，再下结论）：${allFail.join('、')}`);
+  return lines;
+}
+
+/** 每格的分辨力画像（V1.19）：全过的用例只能看出别的模型更差、全败的只能看出别的模型更好——单模型时也报。
+ *  对照全过的探针分不出"变好"，对照全败的分不出"变差"；全败的先归因，再下结论。 */
+function powerLines(s: Summary, scopeAgents: string[]): string[] {
+  const lines: string[] = [];
+  for (const model of s.models) {
+    for (const agent of scopeAgents) {
+      const cell = s.cells.get(`${model}|${agent}`);
+      if (cell == null || cell.byCase.size === 0) continue;
+      // 每条用例只跑了一次时"时好时坏"天然是 0：那是没测，不是测出来没有——别把冒烟运行说成"用例没分辨力"
+      lines.push(`${model} × ${agent}：全过 ${cell.allPass} · 全败 ${cell.allFail} · 时好时坏 ${cell.mixed}（共 ${cell.byCase.size} 条）`
+        + (s.repeat < 2 ? '——每条用例只跑了 1 次，看不出哪条时好时坏（要重复 ≥2 次才分得出）'
+          : cell.mixed === 0 ? '——这一格里没有一条用例能双向分辨，拿它比模型之前先加题' : '——全过的只能看出别的模型更差，全败的只能看出别的模型更好'));
+      const allFail = [...s.caseStats.values()].filter((c) => c.model === model && c.agent === agent && c.judged > 0 && c.pass === 0).map((c) => c.caseId).sort();
+      if (allFail.length > 0) lines.push(`  全败的用例 ${allFail.length} 条（先查用例与提示词，再下结论）：${allFail.slice(0, 40).join('、')}${allFail.length > 40 ? `…另有 ${allFail.length - 40} 条` : ''}`);
+    }
+  }
   return lines;
 }
 
@@ -289,6 +340,8 @@ export function renderMatrix(run: RunRecord, opts: { agent?: string } = {}): str
   // 没跑完的运行先给横幅：中断 / 熔断 / 被硬杀后重建的，数字都不完整
   const banner = haltBanner(run);
   if (banner != null) lines.push(banner);
+  // 接口自报的模型与指纹（V1.19）：登记里的模型名底下实际是哪个模型；一次运行里不止一个就要点出来
+  lines.push(...servedLines(run));
   if ((run.segments?.length ?? 0) > 1) lines.push(`分 ${run.segments?.length ?? 0} 段跑完（续跑）：${(run.segments ?? []).map((s) => `${s.trials} 轮次 / ${s.requests} 次请求${s.endedAt == null ? '（这一段没有收尾）' : ''}`).join(' → ')}`);
   lines.push('', HEAD);
   for (const model of s.models) {
@@ -341,8 +394,10 @@ export function renderMatrix(run: RunRecord, opts: { agent?: string } = {}): str
     }
   }
   lines.push('', ...flatLines(s, scopeAgents));
-  lines.push('', '口径：pass¹ = 判定过的轮次里的通过率（未定不计入）；pass^k = 同一条用例 k 次全过的比例，分母是重复次数齐且每轮都有判定的用例；'
-    + '独立 = 至少判定过一次的用例数；token 与耗时为模型自报用量的累计。');
+  lines.push(...powerLines(s, scopeAgents));
+  lines.push('', '口径：pass¹ = 判定过的轮次里的通过率（未定不计入）；聚类95%区间按用例聚类（同一条用例的重复是相关的；每格取「按用例的 t 区间」与「每条用例算一个样本的 Wilson」里较宽的范围），'
+    + '按轮次95%是把每个轮次当独立样本算的，偏窄、只作对照；pass^k = 同一条用例 k 次全过的比例，分母是重复次数齐且每轮都有判定的用例；'
+    + '独立 = 至少判定过一次的用例数；全过/全败 = 判定的轮次全过 / 全没过的用例数；token 与耗时为模型自报用量的累计。');
   return lines.join('\n');
 }
 
@@ -350,7 +405,7 @@ export interface CompareData {
   modelA: string; modelB: string; agent: string | null; runId: string;
   pairs: number; pairsTotal: number;
   trialLevel: { both: number; neither: number; aOnly: number; bOnly: number; skipped: number; p: number };
-  caseLevel: { compared: number; aBetter: number; bBetter: number; tie: number; p: number } | null;
+  caseLevel: { compared: number; aBetter: number; bBetter: number; tie: number; p: number; bothCeiling: number; bothFloor: number } | null;
   evidence: Record<string, EvidenceLevel>; conclusion: string;
 }
 
@@ -396,18 +451,21 @@ export function renderCompare(run: RunRecord, modelA: string, modelB: string, op
   };
   const a = rateOf(modelA); const b = rateOf(modelB);
   let aBetter = 0; let bBetter = 0; let tie = 0;
+  // 两边都全过（天花板）或都全败（地板）的用例：只能持平、分不出高下——对照全过的探针测不出"变好"，对照全败的测不出"变差"（V1.19）
+  let bothCeiling = 0; let bothFloor = 0;
   const discordant: string[] = [];
   for (const [caseId, ea] of a) {
     const eb = b.get(caseId);
     if (eb == null) continue;
     const ra = ea.pass / ea.judged; const rb = eb.pass / eb.judged;
+    if (ra === 1 && rb === 1) bothCeiling += 1; else if (ra === 0 && rb === 0) bothFloor += 1;
     if (Math.abs(ra - rb) < 1e-12) tie += 1;
     else if (ra > rb) { aBetter += 1; discordant.push(`${caseId}（${ea.agent}）：${(ra * 100).toFixed(0)}% 对 ${(rb * 100).toFixed(0)}%`); }
     else { bBetter += 1; discordant.push(`${caseId}（${ea.agent}）：${(ra * 100).toFixed(0)}% 对 ${(rb * 100).toFixed(0)}%`); }
   }
   const comparedCases = aBetter + bBetter + tie;
   const pCase = signTest(aBetter, bBetter);
-  const caseLevel = { compared: comparedCases, aBetter, bBetter, tie, p: pCase };
+  const caseLevel = { compared: comparedCases, aBetter, bBetter, tie, p: pCase, bothCeiling, bothFloor };
 
   let conclusion: string;
   if (usable === 0) conclusion = '配上的轮次全是未定——没有可比较的结果，先查凭证与接口。';
@@ -422,6 +480,7 @@ export function renderCompare(run: RunRecord, modelA: string, modelB: string, op
     `${modelA} 对 ${modelB}${scope} · run ${run.runId}`,
     `逐轮配对（用例×轮次）：共 ${pairs.length} 对，跳过未定 ${r.skipped} 对——两边都过 ${r.both} · 都没过 ${r.neither} · 只有 ${modelA} 过 ${r.aOnly} · 只有 ${modelB} 过 ${r.bOnly} · 精确检验 p = ${r.p.toFixed(3)}`,
     `按独立用例（每条用例先各自算通过率再比）：可比 ${comparedCases} 条——${modelA} 更好 ${aBetter} · ${modelB} 更好 ${bBetter} · 持平 ${tie} · 符号检验 p = ${pCase.toFixed(3)}`,
+    `天花板与地板：两边都全过的 ${bothCeiling} 条、都全败的 ${bothFloor} 条——这 ${bothCeiling + bothFloor} 条只能持平、分不出高下；能分出高下的只在其余 ${comparedCases - bothCeiling - bothFloor} 条里`,
     `证据等级：${modelA} ${LEVEL_LABEL[evidence[modelA] ?? 'insufficient']} · ${modelB} ${LEVEL_LABEL[evidence[modelB] ?? 'insufficient']}`,
     `结论：${conclusion}`,
   ];
@@ -468,10 +527,14 @@ export function renderShow(run: RunRecord, caseId: string, dir: string, opts: { 
     const ended = obs.status === 'completed' ? '' : obs.status === 'max_turns' ? ' · 循环超轮数' : obs.status === 'blocked' ? ' · 循环被卡死' : ' · 循环中止';
     const requestNote = obs.requests == null ? '' : ` · 请求 ${obs.requests} 次${(obs.requests - (obs.providerCalls ?? 0)) > 0 ? `（其中重试 ${obs.requests - (obs.providerCalls ?? 0)} 次）` : ''}`;
     lines.push(`   ${obs.turns.length} 轮 · ${obs.calls.length} 次工具调用 · ${sec(obs.latencyMs)}${ended}${requestNote}`);
+    let lastServed: string | null | undefined = undefined;
     for (const turn of obs.turns) {
       // 收尾原因旁边写人话：length = 被输出上限截断（思考模型最容易撞上）——失败可能来自上限不够，不一定是模型不会
       const finish = FINISH_LABEL[turn.finishReason] != null ? `${turn.finishReason} ← ${FINISH_LABEL[turn.finishReason]}` : turn.finishReason;
       lines.push(`   第 ${turn.seq} 轮（${turn.usage.inputTokens}+${turn.usage.outputTokens} tok${turn.usage.unknown === true ? '（接口没报用量）' : ''}，${turn.latencyMs} ms，${finish}）`);
+      // 一条轨迹里接口自报的模型变了（V1.19）：供应商中途换了模型——这一轮之后的回答不是同一个模型给的
+      if (turn.servedModel != null && lastServed != null && turn.servedModel !== lastServed) lines.push(`      ⚠ 这一轮接口自报的模型变成了 ${turn.servedModel}（上一轮是 ${lastServed}）——供应商中途换了模型`);
+      if (turn.servedModel !== undefined) lastServed = turn.servedModel;
       for (const c of turn.calls) lines.push(`      → ${c.name} ${clip(c.args, 160)}`);
       // 被循环丢掉的调用：每轮只执行第一个的 agent 挤在后面的、收尾工具之后的、未声明工具再问一遍的那一轮的
       for (const c of turn.ignored) lines.push(`      →（未执行：这个 agent 的循环没执行它）${c.name} ${clip(c.args, 80)}`);

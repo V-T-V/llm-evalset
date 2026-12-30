@@ -299,9 +299,15 @@ export async function runCase({ agent, caseDef, provider, budget, halted, onDeni
   let requests = 0;
   let providerCalls = 0;
   const finishNote = (): Pick<Observation, 'abnormalFinish'> => (abnormalFinish.length > 0 ? { abnormalFinish } : {});
+  /** 接口自报的模型名与指纹（V1.19）：去重记下。提供方不追踪的（oracle 回放、自测里的替身）没有这一项 */
+  const servedModels = new Set<string>();
+  const servedFingerprints = new Set<string>();
+  let servedTracked = false;
+  let servedUnreported = 0;
+  const servedNote = (): Pick<Observation, 'served'> => (servedTracked ? { served: { models: [...servedModels].sort(), fingerprints: [...servedFingerprints].sort(), unreported: servedUnreported } } : {});
   /** 没测成（预算耗尽 / 接口故障）：到此为止的轨迹与消耗原样带回，不清零 */
   const aborted = (error: { code: string; message: string }): Observation =>
-    ({ status: 'error', statusDetail: '', stoppedOn: null, turns, calls, finalText, usage, latencyMs, requests, providerCalls, error, ...finishNote() });
+    ({ status: 'error', statusDetail: '', stoppedOn: null, turns, calls, finalText, usage, latencyMs, requests, providerCalls, error, ...finishNote(), ...servedNote() });
 
   for (let seq = 1; ; seq += 1) {
     if (seq > maxTurns) { status = 'max_turns'; statusDetail = `超过最大轮数 ${maxTurns} 仍未结束`; break; }
@@ -343,9 +349,18 @@ export async function runCase({ agent, caseDef, provider, budget, halted, onDeni
     if (resp.usage.unknown === true) usage.unknown = true;
     const parsed = resp.toolCalls.map((c) => ({ ...c, name: back.get(c.name) ?? c.name }));
     const acted = firstOnly ? parsed.slice(0, 1) : parsed;
+    // 接口自报的模型名与指纹（V1.19）：带了这两项的提供方才追踪；带了却是 null = 接口没报
+    if (resp.servedModel !== undefined || resp.systemFingerprint !== undefined) {
+      servedTracked = true;
+      if (resp.servedModel != null) servedModels.add(resp.servedModel);
+      if (resp.systemFingerprint != null) servedFingerprints.add(resp.systemFingerprint);
+      if (resp.servedModel == null && resp.systemFingerprint == null) servedUnreported += 1;
+    }
     turns.push({
       seq, content: resp.content, reasoning: resp.reasoning, finishReason: resp.finishReason,
       latencyMs: elapsed, usage: resp.usage,
+      ...(resp.servedModel !== undefined ? { servedModel: resp.servedModel } : {}),
+      ...(resp.systemFingerprint !== undefined ? { systemFingerprint: resp.systemFingerprint } : {}),
       calls: parsed.map((c) => ({ name: c.name, args: c.args, argsParsable: c.argsParsable })),
       ignored: parsed.slice(acted.length).map((c) => ({ name: c.name, args: c.args })),
     });
@@ -403,12 +418,14 @@ export async function runCase({ agent, caseDef, provider, budget, halted, onDeni
     }
     if (stoppedOn != null) break;
   }
-  return { status, statusDetail, stoppedOn, turns, calls, finalText, usage, latencyMs, requests, providerCalls, error: null, ...finishNote() };
+  return { status, statusDetail, stoppedOn, turns, calls, finalText, usage, latencyMs, requests, providerCalls, error: null, ...finishNote(), ...servedNote() };
 }
 
 /** 测量值（每条用例自动记录，不用在用例里声明）：轮数、工具调用数、实际请求数、重试数、token、耗时。
- *  usage 带 unknown 时（接口没报用量）随 ...obs.usage 一路带到 metrics——费用折算据此记未知。 */
+ *  usage 带 unknown 时（接口没报用量）随 ...obs.usage 一路带到 metrics——费用折算据此记未知。
+ *  接口自报的模型名与指纹（V1.19）也带过去：收尾时据此汇总进清单，跨运行比较据此判"供应商换没换模型"。 */
 export function metricsOf(obs: Observation): Metrics {
   const requests = obs.requests ?? 0;
-  return { turns: obs.turns.length, toolCalls: obs.calls.length, latencyMs: obs.latencyMs, ...obs.usage, requests, retries: Math.max(0, requests - (obs.providerCalls ?? 0)) };
+  return { turns: obs.turns.length, toolCalls: obs.calls.length, latencyMs: obs.latencyMs, ...obs.usage, requests, retries: Math.max(0, requests - (obs.providerCalls ?? 0)),
+    ...(obs.served != null ? { served: obs.served } : {}) };
 }

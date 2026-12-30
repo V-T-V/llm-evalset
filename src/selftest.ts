@@ -15,14 +15,14 @@ import { CallBudget } from './budget.ts';
 import { OBSERVATION_HEADER, OBSERVATION_WINDOW, RAW_EXCERPT, PatchInvalidError, World, applyUnifiedDiff, invalidRetryLine, metricsOf, notDeclaredReason, reasksOnUnknown, renderPrompt, runCase } from './loop.ts';
 import { CHECK_NAMES, checkKind, runCheck } from './checks.ts';
 import { judge } from './judge.ts';
-import { comb, paired, passK, signTest, wilson } from './stats.ts';
+import { clusteredInterval, comb, paired, passK, signTest, studentTCrit, wilson } from './stats.ts';
 import { ROOT, WORKSPACE } from './store.ts';
 import { COPIED_PROTOCOL_FIELDS, TRACED_PROTOCOL_FIELDS, agentProblems, caseProblems, modelProblems, registryProblems, resolveTargets } from './schema.ts';
 import { copiedValueProblems, digestOf, driftAll, evidenceProblems, printableAnchor, regionOf, validateAll } from './validate.ts';
 import { HIGH_RISK_IDS, MUTATIONS, minimalArgs } from './mutations.ts';
 import { PROBE_IDS, PROBES } from './probes.ts';
 import { jaccard, nearDuplicates, normalizePrompt, shingles } from './neardup.ts';
-import { DEFAULT_ABORT_AFTER, LOCK_FILE, RUN_ID, RunExistsError, appendSegment, assumptionsLine, beginResumeSegment, buildPlan, closeOpenSegments, closeRun, costsOf, effectiveTimeoutMs, executeRun, extrasLine, isFinal, loadRun, makeRunId, openRun, persistRun, planFingerprint, prepareResume, pricingOf, ratesForPlan, readSegments, readTrials, reclaimIfUntouched, reclaimFailedOpen, recoverRun, reserveRunId, resolveRunDir, resumeRefusal, safeTrialFile, salvageRun, stampOf, timeoutLine, writeTrial, acquireRunLock, ledgerFields, lockFileOf, lockRefusal, lockStatus, realLockEnv, releaseRunLock, type LockEnv, type LockRecord, type Plan, type PlanAgent, type PlanInput, type ResumePlan, type ResumeSpent, type RunControl, type StartRecord, type TrialResult } from './run.ts';
+import { DEFAULT_ABORT_AFTER, LOCK_FILE, RUN_ID, RunExistsError, appendSegment, assumptionsLine, beginResumeSegment, buildPlan, closeOpenSegments, closeRun, costsOf, effectiveTimeoutMs, executeRun, extrasLine, isFinal, loadRun, makeRunId, openRun, persistRun, planFingerprint, prepareResume, pricingOf, ratesForPlan, readSegments, readTrials, reclaimIfUntouched, reclaimFailedOpen, recoverRun, reserveRunId, resolveRunDir, resumeRefusal, safeTrialFile, salvageRun, samplingLine, servedOf, stampOf, timeoutLine, writeTrial, acquireRunLock, ledgerFields, lockFileOf, lockRefusal, lockStatus, realLockEnv, releaseRunLock, type LockEnv, type LockRecord, type Plan, type PlanAgent, type PlanInput, type ResumePlan, type ResumeSpent, type RunControl, type StartRecord, type TrialResult } from './run.ts';
 import { LEDGER_FILE, RequestLedger, UNKNOWN_USAGE, duplicateLines, ledgerProblems, readLedger, type AttemptSlot } from './ledger.ts';
 import { sourceDigest, sourceRevision } from './revision.ts';
 import { costOfUsd, costWithRates, pricingProblems, rateEntry, ratesUsable, usableRates, usdText, type Pricing, type Rates } from './pricing.ts';
@@ -33,8 +33,8 @@ import { NET_GUARD_ENV, NET_GUARD_VALUE, NetGuardError, allowedByGuard, guardWan
 import { renderHistory, renderInspect } from './history.ts';
 import { diffRuns, renderDiff } from './diff.ts';
 import { csvText, exportCsv, exportJson, exportMarkdown } from './export.ts';
-import { DEFAULT_RETRIES, DEFAULT_TIMEOUT_MS, RETRY_AFTER_MAX_MS, addUsage, createOpenAiCompat, createOracle, parseRetryAfter } from './providers.ts';
-import { budgetNote, haltBanner, renderCompare, renderMatrix, renderShow, runBudgetNote, runStatusLabel, summarize } from './report.ts';
+import { DEFAULT_RETRIES, DEFAULT_TIMEOUT_MS, RETRY_AFTER_MAX_MS, SAMPLING_KEYS, addUsage, createOpenAiCompat, createOracle, parseRetryAfter, samplingOf } from './providers.ts';
+import { budgetNote, haltBanner, renderCompare, renderMatrix, renderShow, runBudgetNote, runStatusLabel, servedLines, summarize } from './report.ts';
 import type { Agent, AgentProtocol, CaseDef, CheckRef, CheckResult, ExecutedCall, Metrics, ModelConfig, Negative, Observation, ProvenanceAnchor, Provider, ProviderResponse, Rec, RefTurn, RunBudgets, RunPricing, RunRecord, SourceRevision, ToolSpec, TracedProtocolField, TrialRow, Usage, WireMessage, WireTool, WireToolCall } from './types.ts';
 import type { RunOutcome } from './run.ts';
 
@@ -466,6 +466,19 @@ async function selftestBody(): Promise<SelftestReport> {
   check('连接失败 → 未定，消息带系统原因', refused.code === 'network' && refused.message.includes('ECONNREFUSED'));
   check('响应解析不了 → 未定', (await rejects(createOpenAiCompat(MODEL, { env, retries: 0, fetchImpl: async () => new Response('不是 json') }).complete(REQ))).code === 'parse'
     && (await rejects(createOpenAiCompat(MODEL, { env, retries: 0, fetchImpl: async () => jsonResponse({}) }).complete(REQ))).code === 'parse');
+  // 接口自报的 model / system_fingerprint（V1.19）：顶层与 choices[0] 两种位置都认；没有或是空串 → null（不拿登记里的名字充数）
+  const servedBy = async (body: Record<string, unknown>): Promise<{ servedModel: string | null | undefined; systemFingerprint: string | null | undefined }> => {
+    const r = await createOpenAiCompat(MODEL, { env, retries: 0, fetchImpl: async () => jsonResponse(body) }).complete(REQ);
+    return { servedModel: r.servedModel, systemFingerprint: r.systemFingerprint };
+  };
+  const servedTop = await servedBy({ ...okBody('你好'), model: 'served-1225', system_fingerprint: 'fp_0001' });
+  const servedChoice = await servedBy({ ...okBody('你好'), choices: [{ index: 0, message: { role: 'assistant', content: '你好' }, finish_reason: 'stop', system_fingerprint: 'fp_0002' }] });
+  const servedNone = await servedBy(okBody('你好'));
+  const servedEmpty = await servedBy({ ...okBody('你好'), model: '', system_fingerprint: '' });
+  check('接口自报的模型与指纹：顶层的 model / system_fingerprint 与 choices[0].system_fingerprint 都读出来；没有、空串 → null（登记里叫 fake-model 也不拿它充数）',
+    servedTop.servedModel === 'served-1225' && servedTop.systemFingerprint === 'fp_0001' && servedChoice.servedModel === null && servedChoice.systemFingerprint === 'fp_0002'
+    && servedNone.servedModel === null && servedNone.systemFingerprint === null && servedEmpty.servedModel === null && servedEmpty.systemFingerprint === null,
+    JSON.stringify([servedTop, servedChoice, servedNone, servedEmpty]));
   const parsed = await createOpenAiCompat(MODEL, { env, retries: 0, fetchImpl: async () => jsonResponse(okBody('', [
     READ_CALL,
     { id: 'b', type: 'function', function: { name: 'read_file', arguments: '{坏 json' } },
@@ -659,6 +672,29 @@ async function selftestBody(): Promise<SelftestReport> {
   const pr3 = paired(['pass', 'pass', 'pass'], ['fail', 'fail', 'fail']);
   check('3 对全偏向一边时精确检验 p = 0.25——小样本分不出高下', Math.abs(pr3.p - 0.25) < 1e-12);
   check('符号检验：按独立单位计', signTest(0, 0) === 1 && Math.abs(signTest(3, 0) - 0.25) < 1e-12 && signTest(12, 0) < 0.001 && signTest(5, 5) === 1);
+  // 按用例聚类的区间（V1.19）：同一条用例的重复是相关的，按轮次算的区间偏窄
+  const tTable: Array<[number, number]> = [[1, 12.7062], [2, 4.3027], [5, 2.5706], [9, 2.2622], [10, 2.2281], [20, 2.086], [27, 2.0518], [100, 1.984], [1000, 1.9623]];
+  check('t 分布临界值与出版表逐项一致', tTable.every(([df, want]) => Math.abs(studentTCrit(0.95, df) - want) < 5e-5) && Math.abs(studentTCrit(0.95, 1e7) - 1.959964) < 1e-6);
+  const hetero = Array.from({ length: 10 }, (_, i): [number, number] => [i < 5 ? 5 : 0, 5]);
+  const ciHetero = clusteredInterval(hetero);
+  const wHetero = wilson(25, 50);
+  check('聚类区间：十条用例一半全过、一半全败（各 ×5）→ 区间比按轮次算的宽得多（约 [12–88] 对 [37–63]），中心仍是 50%',
+    ciHetero != null && wHetero != null && ciHetero[0] < 0.2 && ciHetero[1] > 0.8 && wHetero[0] > 0.3 && wHetero[1] < 0.7);
+  check('聚类区间：每条用例只判定一次（重复 1 次）时就是按轮次算的 Wilson 区间',
+    JSON.stringify(clusteredInterval([[1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [1, 1], [0, 1]])) === JSON.stringify(wilson(7, 8)));
+  check('聚类区间：各用例结果完全一致（离散度 0）→ 退回用例级 Wilson（8 条全过 ×5 → [68–100]），不报成一个点',
+    JSON.stringify(clusteredInterval(Array.from({ length: 8 }, (): [number, number] => [5, 5]))) === JSON.stringify(wilson(8, 8)) && (wilson(8, 8)?.[0] ?? 1) > 0.6);
+  check('聚类区间：没有判定的轮次 → 没有区间；只有一条用例 → 按它的轮次算', clusteredInterval([]) === null && clusteredInterval([[0, 0]]) === null
+    && JSON.stringify(clusteredInterval([[3, 4]])) === JSON.stringify(wilson(3, 4)));
+  const d5Shape: Array<[number, number]> = [...Array.from({ length: 10 }, (): [number, number] => [5, 5]), ...Array.from({ length: 17 }, (): [number, number] => [0, 5]), [2, 5]];
+  const ciD5 = clusteredInterval(d5Shape);
+  check('聚类区间：d5 的 pan-executor 形态（10 条全过、17 条全败、1 条 2/5）→ [18–56]；按轮次算是 [30–45]',
+    ciD5 != null && Math.round(ciD5[0] * 100) === 18 && Math.round(ciD5[1] * 100) === 56
+    && wilson(52, 140) != null && Math.round((wilson(52, 140) as [number, number])[0] * 100) === 30 && Math.round((wilson(52, 140) as [number, number])[1] * 100) === 45);
+  // 用例之间比伯努利还齐（一半 5/10、一半 6/10）：t 区间只有 [53–57]，反而比用例级 Wilson（11/20 → [34–74]）窄——取宽的那个，宁可宽、不报窄
+  const ciCalm = clusteredInterval([...Array.from({ length: 10 }, (): [number, number] => [5, 10]), ...Array.from({ length: 10 }, (): [number, number] => [6, 10])]);
+  check('聚类区间：用例之间比伯努利还齐（一半 5/10、一半 6/10）→ t 区间比用例级 Wilson 窄，取宽的那个（约 [34–74]），不报成 [53–57]',
+    ciCalm != null && Math.round(ciCalm[0] * 100) === 34 && Math.round(ciCalm[1] * 100) === 74, JSON.stringify(ciCalm));
 
   // ---------- 数据校验：坏数据动手前报出 ----------
   at('数据');
@@ -1320,6 +1356,89 @@ async function selftestBody(): Promise<SelftestReport> {
     const twice: RunRecord = { ...record, models: ['a', 'b'], trials: [...record.trials.map((t) => ({ ...t, model: 'a' })), ...record.trials.map((t) => ({ ...t, model: 'b' }))] };
     check('配对比较：两边一致 → 指明通过率一致', renderCompare(twice, 'a', 'b').data.caseLevel?.tie === 1 && renderCompare(twice, 'a', 'b').pairs === 2);
     check('配对比较：零配对不算"一致"', renderCompare(record, 'oracle', 'nope').pairs === 0 && renderCompare(record, 'oracle', 'nope').text.includes('无从比较'));
+    // 分辨力画像（V1.19）：全过的用例只能看出别的模型更差、全败的只能看出别的模型更好——单模型时也报；区间按用例聚类
+    const ceil = mkRun(['m'], 6, 5, { failOf: (_m, i) => i >= 3 });
+    const ceilText = renderMatrix(ceil);
+    // 表头与数据行走同一套列宽才对得齐（终端里中文占两格；这里自己量宽度，不用 report.ts 的函数——两边同用一个量歪了也看不出来）
+    const isWide = (ch: string): boolean => /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/.test(ch);
+    const dispWidth = (s: string): number => [...s].reduce((n, ch) => n + (isWide(ch) ? 2 : 1), 0);
+    const COLS: Array<[number, 'L' | 'R']> = [[16, 'L'], [16, 'L'], [7, 'R'], [9, 'L'], [9, 'L'], [7, 'R'], [9, 'R'], [5, 'R'], [9, 'R'], [6, 'R'], [11, 'R'], [9, 'R'], [8, 'R'], [8, 'R'], [4, 'L']];
+    const sliceW = (line: string, a: number, b: number): string => { let w = 0; let out = ''; for (const ch of line) { if (w >= a && w < b) out += ch; w += isWide(ch) ? 2 : 1; } return out; };
+    /** 总宽对得上、每一格都不空；左对齐的列顶着左边、右对齐的列顶着右边 */
+    const columnsAligned = (line: string): boolean => { let x = 0; return dispWidth(line) === COLS.reduce((s, [w]) => s + w + 1, -1) && COLS.every(([w, side]) => { const cell = sliceW(line, x, x + w); x += w + 1; return cell.trim() !== '' && (side === 'L' ? !cell.startsWith(' ') : !cell.endsWith(' ')); }); };
+    const ceilLines = ceilText.split('\n');
+    const headLine = ceilLines.find((l) => l.startsWith('模型')) ?? '';
+    const rowLine = ceilLines.find((l) => /^m\s+demo\s/.test(l)) ?? '';
+    check('分辨力画像：单模型也报每格的全过 / 全败 / 时好时坏，全败的用例点名；没有一条能双向分辨时说加题',
+      ceilText.includes('m × demo：全过 3 · 全败 3 · 时好时坏 0（共 6 条）——这一格里没有一条用例能双向分辨，拿它比模型之前先加题')
+      && ceilText.includes('全败的用例 3 条（先查用例与提示词，再下结论）：demo.case-3、demo.case-4、demo.case-5')
+      && ceilText.includes('聚类95%') && ceilText.includes('按轮次95%'));
+    check('矩阵表头与数据行走同一套列宽（按终端显示宽度：中文两格；区间用 ASCII 连字符）——逐列对齐',
+      headLine !== '' && rowLine !== '' && columnsAligned(headLine) && columnsAligned(rowLine), `${dispWidth(headLine)}/${dispWidth(rowLine)}\n${headLine}\n${rowLine}`);
+    const ceilCell = summarize(ceil).cells.get('m|demo');
+    check('矩阵每格带聚类区间与全过 / 全败数：3 条全过、3 条全败（各 ×5）→ 聚类区间比按轮次算的宽',
+      ceilCell?.allPass === 3 && ceilCell?.allFail === 3 && ceilCell?.mixed === 0 && ceilCell?.ciByCase != null && ceilCell?.ci != null
+      && ceilCell.ciByCase[1] - ceilCell.ciByCase[0] > ceilCell.ci[1] - ceilCell.ci[0]);
+    // 三个数各数各的：形状不对称（3 条全过、2 条全败、1 条时好时坏），对调"全过 / 全败"或漏数都会红——对称的样本（3 对 3）看不出对调
+    const shape = mkRun(['m'], 6, 5, { failOf: (_m, i) => i >= 4 });
+    for (const t of shape.trials) if (t.caseId === 'demo.case-3' && t.trial <= 2) { t.status = 'fail'; t.failure = '断言失败'; }
+    const shapeCell = summarize(shape).cells.get('m|demo');
+    const singleTrial = renderMatrix(mkRun(['m'], 3, 1));
+    check('分辨力画像的三个数各数各的：3 条全过、2 条全败、1 条时好时坏 → 3 / 2 / 1；文本同一份；每条用例只跑 1 次时明说看不出时好时坏（不把"没测"说成"用例没分辨力"）',
+      shapeCell?.allPass === 3 && shapeCell?.allFail === 2 && shapeCell?.mixed === 1 && renderMatrix(shape).includes('m × demo：全过 3 · 全败 2 · 时好时坏 1（共 6 条）')
+      && singleTrial.includes('m × demo：全过 3 · 全败 0 · 时好时坏 0（共 3 条）——每条用例只跑了 1 次，看不出哪条时好时坏') && !singleTrial.includes('拿它比模型之前先加题'),
+      JSON.stringify([shapeCell?.allPass, shapeCell?.allFail, shapeCell?.mixed]));
+    const ceilJson = JSON.parse(exportJson(ceil, path.join(sandbox, 'results'))) as { summary: { cells: Array<{ ciByCase: [number, number] | null; ciByTrial: [number, number] | null; allPass: number; allFail: number; mixed: number }> } };
+    check('JSON 导出把两份区间与全过 / 全败数都带出去（聚类区间是宽的那个，不拿按轮次的冒充）', ceilJson.summary.cells[0]?.ciByCase != null && ceilJson.summary.cells[0]?.ciByTrial != null && ceilJson.summary.cells[0]?.allPass === 3 && ceilJson.summary.cells[0]?.allFail === 3
+      && JSON.stringify(ceilJson.summary.cells[0]?.ciByCase) === JSON.stringify(ceilCell?.ciByCase) && JSON.stringify(ceilJson.summary.cells[0]?.ciByTrial) === JSON.stringify(ceilCell?.ci)
+      && JSON.stringify(ceilJson.summary.cells[0]?.ciByCase) !== JSON.stringify(ceilJson.summary.cells[0]?.ciByTrial));
+    const cmpCeil = renderCompare(twice, 'a', 'b');
+    check('配对比较：两边都全过 / 都全败的用例单列成天花板与地板，说明它们分不出高下', cmpCeil.data.caseLevel?.bothCeiling === 1 && cmpCeil.data.caseLevel?.bothFloor === 0 && cmpCeil.text.includes('天花板与地板：两边都全过的 1 条、都全败的 0 条'));
+    // 仪器留痕（V1.19）：接口自报的模型与指纹从响应一路带到轨迹、metrics、清单；采样参数进清单、dry-run 印出
+    const withServed = (inner: Provider, names: Array<string | null>): Provider => ({
+      id: 'served', label: 'served',
+      async complete(req) { const r = await inner.complete(req); const n = names.shift(); return n === undefined ? r : { ...r, servedModel: n, systemFingerprint: n == null ? null : `fp_${n}` }; },
+    });
+    const servedObs = await runCase({ agent: base, caseDef: c, provider: withServed(scripted([{ toolCalls: [readCall()] }, { content: '好' }]), ['m-1', 'm-2']) });
+    const untrackedObs = await runCase({ agent: base, caseDef: c, provider: scripted([{ toolCalls: [readCall()] }, { content: '好' }]) });
+    const silentObs = await runCase({ agent: base, caseDef: c, provider: withServed(scripted([{ toolCalls: [readCall()] }, { content: '好' }]), [null, null]) });
+    check('接口自报的模型与指纹：逐轮记进轨迹、去重进观察值与 metrics；提供方不带这两项 = 不追踪，没有 served；带了却是空 = 接口没报，如实计数',
+      servedObs.served?.models.join() === 'm-1,m-2' && servedObs.served?.fingerprints.join() === 'fp_m-1,fp_m-2' && servedObs.served?.unreported === 0
+      && servedObs.turns[0]?.servedModel === 'm-1' && servedObs.turns[1]?.systemFingerprint === 'fp_m-2'
+      && metricsOf(servedObs).served?.models.join() === 'm-1,m-2' && untrackedObs.served === undefined && metricsOf(untrackedObs).served === undefined
+      && silentObs.served?.models.length === 0 && silentObs.served?.unreported === 2,
+      JSON.stringify([servedObs.served, metricsOf(servedObs).served, untrackedObs.served, silentObs.served]));
+    const blankRow = (): TrialRow => { const row = mkRun(['m'], 1, 1).trials[0]; if (row == null) throw new Error('mkRun 没有造出轮次'); return row; };
+    const servedRow = (model: string, served: { models: string[]; fingerprints: string[]; unreported: number }, turns: number): TrialRow =>
+      ({ ...blankRow(), model, metrics: { turns, toolCalls: 0, latencyMs: 0, inputTokens: 0, outputTokens: 0, cacheHitTokens: 0, reasoningTokens: 0, served } });
+    const servedInfo = servedOf([servedRow('m', { models: ['x', 'x'], fingerprints: ['fp1'], unreported: 0 }, 2), servedRow('m', { models: [], fingerprints: [], unreported: 1 }, 1), servedRow('n', { models: ['y'], fingerprints: [], unreported: 0 }, 3), servedRow('q', { models: [], fingerprints: [], unreported: 1 }, 1), ...mkRun(['m'], 2, 1).trials]);
+    const servedSingle = servedLines({ models: ['m'], served: servedInfo ?? undefined });
+    const servedMixed = servedLines({ models: ['m'], served: { models: { m: ['x', 'y'] }, fingerprints: [], reported: 2, unreported: 0 } });
+    check('接口自报的模型汇总进清单：按登记的模型归并、去重，报了与没报的轮次数都对得上（一个名字都没报的模型也留一项空数组）；矩阵印出自报的模型名，一次运行里不止一个就带 ⚠；没有这项记录的旧结果不印',
+      JSON.stringify(servedInfo) === JSON.stringify({ models: { m: ['x'], n: ['y'], q: [] }, fingerprints: ['fp1'], reported: 5, unreported: 2 }) && servedOf(mkRun(['m'], 2, 1).trials) === null
+      && servedLines({ models: ['q'], served: servedInfo ?? undefined }).join() === '接口自报的模型：q → 接口没报模型名；指纹 fp1；接口没报的轮次 2 个'
+      && servedSingle.join() === '接口自报的模型：m → x；指纹 fp1；接口没报的轮次 2 个' && servedMixed[0]?.startsWith('⚠ 这次运行里接口自报的模型不止一个') === true
+      && servedLines(mkRun(['m'], 1, 1)).length === 0 && renderMatrix({ ...mkRun(['m'], 2, 1), served: { models: { m: ['a-1225'] }, fingerprints: [], reported: 2, unreported: 0 } }).includes('接口自报的模型：m → a-1225'),
+      JSON.stringify([servedInfo, servedSingle, servedMixed]));
+    const servedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'llmeval-served-'));
+    try {
+      const firstFile = path.join(loaded.dir, loaded.run.trials[0]?.file ?? '');
+      const obsS = (JSON.parse(fs.readFileSync(firstFile, 'utf8')) as { observation: Observation }).observation;
+      obsS.turns.forEach((t, i) => { t.servedModel = i === 0 ? 'm-1' : 'm-2'; });
+      fs.mkdirSync(path.join(servedDir, 'trials'), { recursive: true });
+      fs.writeFileSync(path.join(servedDir, 'trials', 'served.json'), JSON.stringify({ observation: obsS }));
+      const shownServed = renderShow({ ...record, trials: [{ ...(record.trials[0] ?? blankRow()), file: 'trials/served.json' }] }, c.id, servedDir);
+      check('show：一条轨迹里接口自报的模型变了就点出是哪一轮、从什么变成什么', obsS.turns.length >= 2 && shownServed.text.includes('⚠ 这一轮接口自报的模型变成了 m-2（上一轮是 m-1）——供应商中途换了模型'), shownServed.text.slice(0, 400));
+    } finally { await rmrf(servedDir); }
+    const servedManifest = readJsonIf(path.join(sandbox, 'results', 'selftest-run', 'manifest.json')) as { sampling?: Record<string, { sent: Rec; notSent: string[] }> } | null;
+    check('manifest 记下每个「模型 × agent」组合实际发出的采样字段：什么采样字段都没发 → sent 为空、notSent 列全',
+      Object.keys(servedManifest?.sampling?.['oracle|demo']?.sent ?? { x: 1 }).length === 0 && (servedManifest?.sampling?.['oracle|demo']?.notSent.length ?? 0) === SAMPLING_KEYS.length,
+      JSON.stringify(servedManifest?.sampling));
+    const merged = samplingOf({ requestDefaults: { temperature: 0.3, top_p: 0.9 } }, { top_p: 0.5, response_format: { type: 'text' } });
+    check('采样字段：登记的 requestDefaults 与档案的 requestExtras 合并，后者压过前者；没发的列出；dry-run 那一行说明没发的是供应商默认值；登记的采样字段清单是 9 项（少一项就有一类参数不进清单）',
+      SAMPLING_KEYS.length === 9 && JSON.stringify(merged) === JSON.stringify({ sent: { temperature: 0.3, top_p: 0.5 }, notSent: SAMPLING_KEYS.filter((k) => k !== 'temperature' && k !== 'top_p') })
+      && samplingLine(buildPlan(sandbox, { models: ['oracle'], agents: 'all', repeat: 1 })).includes('全部组合：采样字段都没发') && samplingLine(buildPlan(sandbox, { models: ['oracle'], agents: 'all', repeat: 1 })).includes('供应商的默认值'),
+      JSON.stringify(merged));
     const shown = renderShow(record, c.id, loaded.dir);
     check('show 把轨迹定位到步', shown.trials === 2 && shown.text.includes('→ read_file') && shown.text.includes('篮子里有 3 个苹果'));
     const envPlan = buildPlan(sandbox, { models: ['fake'], agents: 'all', repeat: 1 });
@@ -2728,6 +2847,33 @@ async function selftestBody(): Promise<SelftestReport> {
       JSON.stringify([allUndecidedText.split('\n').slice(-4), srcDiff.reasons, renderDiff(srcOneSide).join('\n').split('\n').filter((l) => l.includes('源码摘要')), retryText.split('\n').filter((l) => /配置变化|token（|费用（/.test(l)), priceDiff.costNote, priceOneSide.costNote, renderDiff(priceDiff).join('\n').split('\n').filter((l) => l.includes('费用不可比'))]));
     const diffCli = await runCli(['diff', '--root', rootArg, '--base', 'selftest-manifest', '--target', 'selftest-manifest']);
     check('命令行 diff：实验范围一行 + 版本一行 + 逐模型通过率；可比时契约行与退出码 0', diffCli.code === 0 && diffCli.stdout.includes('实验范围：') && diffCli.stdout.includes('版本：程序') && CONTRACT.test(diffCli.stdout), diffCli.stdout.slice(0, 300));
+    // 仪器核对（V1.19）：接口自报的模型 / 指纹、采样参数——供应商在同一个模型名下换了模型，或两次不在同一个分布上跑，都算不可直接比较
+    const servedRun = (names: string[], fps: string[]): RunRecord => ({ ...mkRun(['a'], 3, 1), served: { models: { a: names }, fingerprints: fps, reported: 3, unreported: 0 } });
+    const sameServed = servedRun(['a-1225'], ['fp_1']);
+    const samplingSame = { sampling: { 'a|demo': { sent: { temperature: 0.3 }, notSent: [] } } };
+    const samplingOther = { sampling: { 'a|demo': { sent: {}, notSent: ['temperature'] } } };
+    const servedDiffText = renderDiff(diffRuns(sameServed, servedRun(['a-0105'], ['fp_2']))).join('\n');
+    const fpDiffText = renderDiff(diffRuns(sameServed, servedRun(['a-1225'], ['fp_9']))).join('\n');
+    const mixedDiffText = renderDiff(diffRuns(sameServed, servedRun(['a-1225', 'a-0105'], ['fp_1']))).join('\n');
+    const sameDiffText = renderDiff(diffRuns(sameServed, servedRun(['a-1225'], ['fp_1']))).join('\n');
+    check('仪器核对：接口自报的模型名不同 → 不可直接比较的原因、配置变化里点名；指纹不同同理；一次运行里就不止一个 → 混了两个模型；一样 → 可比，仪器行两边对得上',
+      !diffRuns(sameServed, servedRun(['a-0105'], ['fp_2'])).comparable && servedDiffText.includes('接口自报的模型不同（a-1225 → a-0105）') && servedDiffText.includes('配置变化：接口自报的模型 a-1225 → a-0105')
+      && !diffRuns(sameServed, servedRun(['a-1225'], ['fp_9'])).comparable && fpDiffText.includes('接口自报的指纹不同（fp_1 → fp_9）')
+      && !diffRuns(sameServed, servedRun(['a-1225', 'a-0105'], ['fp_1'])).comparable && mixedDiffText.includes('就不止一个')
+      && diffRuns(sameServed, servedRun(['a-1225'], ['fp_1'])).comparable && sameDiffText.includes('仪器：接口自报的模型 a-1225（指纹 fp_1） → a-1225（指纹 fp_1）'),
+      JSON.stringify([servedDiffText.split('\n').filter((l) => l.includes('接口')), fpDiffText.split('\n').filter((l) => l.includes('指纹')), mixedDiffText.split('\n').filter((l) => l.includes('就不止')), sameDiffText.split('\n').filter((l) => l.startsWith('仪器'))]));
+    const samplingDiffText = renderDiff(diffRuns(sameServed, servedRun(['a-1225'], ['fp_1']), { base: samplingSame, target: samplingOther })).join('\n');
+    const legacyDiffText = renderDiff(diffRuns(mkRun(['a'], 3, 1), mkRun(['a'], 3, 1))).join('\n');
+    check('仪器核对：采样参数不同 → 原因（逐字段点名 0.3 → 未发）；一样 → 可比；有一边没有这两项记录 → 说核不了，不算原因',
+      !diffRuns(sameServed, servedRun(['a-1225'], ['fp_1']), { base: samplingSame, target: samplingOther }).comparable && samplingDiffText.includes('采样参数不同（a|demo 的 temperature 0.3 → 未发）')
+      && diffRuns(sameServed, servedRun(['a-1225'], ['fp_1']), { base: samplingSame, target: samplingSame }).comparable
+      && diffRuns(mkRun(['a'], 3, 1), mkRun(['a'], 3, 1)).comparable && legacyDiffText.includes('核不了：接口自报的模型与指纹（base 是 V1.19 之前的结果') && legacyDiffText.includes('采样参数（base 没有 manifest，没有这一项）'),
+      JSON.stringify([samplingDiffText.split('\n').filter((l) => l.includes('采样')), legacyDiffText.split('\n').filter((l) => l.includes('核不了') || l.startsWith('仪器'))]));
+    // 一边的接口压根不报模型名：无从核对——不能判成"模型不同（供应商换了模型）"，那是编造
+    const blindDiff = diffRuns(sameServed, servedRun([], []));
+    check('仪器核对：一边的接口不报模型名 → 说"核不了"（不算原因，仍可比），不说成"模型不同"',
+      blindDiff.comparable && blindDiff.unchecked.some((u) => u.includes('target 的接口没报模型名，核不了')) && !blindDiff.reasons.some((r) => r.includes('接口自报的模型不同')),
+      JSON.stringify([blindDiff.reasons, blindDiff.unchecked]));
     const legacyRun = mkRun(['a'], 4, 2, { legacy: true });
     const csv = exportCsv(manifestRun);
     check('export csv：一行一个轮次，行数对得上；带用量未知与非正常收尾两列', csv.split('\n').filter((l) => l !== '').length === manifestRun.trials.length + 1 && csv.includes('caseId') && csv.includes('usageUnknown') && csv.includes('abnormalFinish'));
@@ -3403,8 +3549,13 @@ async function selftestBody(): Promise<SelftestReport> {
     check('--json 输出带同一道契约与汇总数据（检查项逐一在 data.items 里，契约行原样带出）', vj.code === 0 && parsedV != null && parsedV.summary.ok && parsedV.summary.total === parsedV.data.items.length && CONTRACT.test(parsedV.contract)
       && parsedV.data.stats.negatives === 1 && parsedV.data.stats.mutations.highRiskUnexplained === 0, vj.stdout.slice(-200));
     const mj = await runCli(['matrix', '--root', sandbox, '--json']);
-    const parsedM = mj.stdout.includes('{') ? (JSON.parse(mj.stdout) as { data: { cells: Array<{ evidenceLevel: string; requests: number | null }> } }) : null;
-    check('matrix --json：每格带证据等级与请求数', mj.code === 0 && parsedM?.data.cells[0]?.evidenceLevel === 'smoke' && parsedM.data.cells[0]?.requests === 0);
+    const parsedM = mj.stdout.includes('{') ? (JSON.parse(mj.stdout) as { data: { served: unknown; sampling: unknown; cells: Array<{ evidenceLevel: string; requests: number | null; ciByCase: unknown; allPass: number; allFail: number; mixed: number }> } }) : null;
+    // V1.19：读 JSON 的调用方也要拿到聚类区间、全过 / 全败 / 时好时坏与仪器（served / sampling）——与文本矩阵是同一份结论；oracle 回放没有自报，served 为 null
+    check('matrix --json：每格带证据等级与请求数，也带聚类区间（ciByCase）与全过 / 全败 / 时好时坏（V1.19）；运行级带 served 与 sampling 两个键',
+      mj.code === 0 && parsedM?.data.cells[0]?.evidenceLevel === 'smoke' && parsedM.data.cells[0]?.requests === 0
+      && Array.isArray(parsedM?.data.cells[0]?.ciByCase) && [parsedM.data.cells[0]?.allPass, parsedM.data.cells[0]?.allFail, parsedM.data.cells[0]?.mixed].every((n) => typeof n === 'number')
+      && (parsedM?.data.cells[0]?.allPass ?? 0) + (parsedM.data.cells[0]?.allFail ?? 0) + (parsedM.data.cells[0]?.mixed ?? 0) > 0
+      && 'served' in parsedM.data && 'sampling' in parsedM.data, mj.stdout.slice(0, 400));
 
     // ---- V1.9（2026-12-29，真实模型冒烟 A / B 两批之后的修正）：world 记得住写成功的文件；没编排的调用不提"测评台" ----
     at('V1.9 写后读回：整文件写入之后，再读同一路径返回模型写进去的内容（此前读回的是编排里的旧内容）');

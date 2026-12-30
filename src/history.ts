@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isRec, type Rec } from './jsonschema.ts';
-import { priceNoteOf, runBudgetNote, runStatusLabel, unknownAttemptsNote, usageBaseNote } from './report.ts';
+import { priceNoteOf, runBudgetNote, runStatusLabel, servedLines, unknownAttemptsNote, usageBaseNote } from './report.ts';
 import { usdText } from './pricing.ts';
 import { RUN_ID, idMismatch, readStart, recoverRun, runDirOrThrow } from './run.ts';
 import { sourceRevision } from './revision.ts';
@@ -128,6 +128,8 @@ export function renderInspect(root: string, runId: string): { text: string[]; fi
     const rows = Object.entries(assumed).filter(([, fields]) => isRec(fields) && Object.keys(fields).length > 0).map(([id, fields]) => `${id}（${Object.keys(fields as Rec).join('、')}）`);
     if (rows.length > 0) lines.push(`⚠ 循环协议是测评台假设（没在真实客户端里核实过）：${rows.join('、')}——这些 agent 的结论要打折`);
   }
+  // 接口自报的模型与指纹（V1.19）：登记里的模型名底下实际是哪个模型；一次运行里不止一个就点出来
+  lines.push(...servedLines(run).map((l) => `  ${l}`));
   const judged = run.trials.filter((t) => t.status !== 'indeterminate');
   const pass = judged.filter((t) => t.status === 'pass').length;
   const abnormal = run.trials.flatMap((t) => t.abnormalFinish ?? []);

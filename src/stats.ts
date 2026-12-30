@@ -82,3 +82,74 @@ export function signTest(aBetter: number, bBetter: number): number {
   for (let i = 0; i <= x; i += 1) tail += comb(m, i) * 0.5 ** m;
   return Math.min(1, 2 * tail);
 }
+
+// ---------- 按用例聚类的区间（程序版本 1.19）----------
+// 同一条用例重复 k 次，这 k 个结果不是 k 个独立样本。把每个轮次当独立样本算出来的 Wilson 区间偏窄：
+// d4 的实测里五个 agent 的区间宽度只有按用例聚类之后的一半左右。
+
+/** 正则化不完全贝塔函数 I_x(a, b)：连分式（Lentz 算法）。t 分布的分位数靠它求。 */
+function ibeta(a: number, b: number, x: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const front = Math.exp(logGamma(a + b) - logGamma(a) - logGamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+  const cf = (aa: number, bb: number, xx: number): number => {
+    const qab = aa + bb; const qap = aa + 1; const qam = aa - 1;
+    const FPMIN = 1e-300; const EPS = 3e-15;
+    let c = 1; let d = 1 - (qab * xx) / qap;
+    if (Math.abs(d) < FPMIN) d = FPMIN;
+    d = 1 / d; let h = d;
+    for (let m = 1; m <= 300; m += 1) {
+      const m2 = 2 * m;
+      let term = (m * (bb - m) * xx) / ((qam + m2) * (aa + m2));
+      d = 1 + term * d; if (Math.abs(d) < FPMIN) d = FPMIN;
+      c = 1 + term / c; if (Math.abs(c) < FPMIN) c = FPMIN;
+      d = 1 / d; h *= d * c;
+      term = (-(aa + m) * (qab + m) * xx) / ((aa + m2) * (qap + m2));
+      d = 1 + term * d; if (Math.abs(d) < FPMIN) d = FPMIN;
+      c = 1 + term / c; if (Math.abs(c) < FPMIN) c = FPMIN;
+      d = 1 / d; const delta = d * c; h *= delta;
+      if (Math.abs(delta - 1) < EPS) break;
+    }
+    return h;
+  };
+  if (x < (a + 1) / (a + b + 2)) return (front * cf(a, b, x)) / a;
+  return 1 - (front * cf(b, a, 1 - x)) / b;
+}
+
+/** t 分布的双侧临界值：P(|T| > t) = 1 − confidence，自由度 df。df 很大时就是正态的那个数。 */
+export function studentTCrit(confidence: number, df: number): number {
+  if (!(df > 0)) throw new Error('t 分布的自由度必须是正数');
+  if (df > 1e6) return 1.959963984540054; // 标准正态的 97.5% 分位
+  const tail = 1 - confidence;
+  // 两侧尾概率 = I_{df/(df+t²)}(df/2, 1/2)，随 t 单调下降：二分求它等于 tail 的 t
+  let lo = 0; let hi = 1;
+  while (ibeta(df / 2, 0.5, df / (df + hi * hi)) > tail) hi *= 2;
+  for (let i = 0; i < 200; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (ibeta(df / 2, 0.5, df / (df + mid * mid)) > tail) lo = mid; else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/** pass¹ 的 95% 区间，按用例聚类。cases 是每条用例的 [通过数, 判定数]。
+ *  中心仍是 pass¹（判定的轮次里通过的比例）；宽度来自各用例通过率相对它的离散度（各用例判定轮数不等时按轮数加权），
+ *  乘 t 分布的临界值（自由度 = 用例数 − 1）。再与"每条用例算一个样本"的 Wilson 区间取较宽的范围——宁可宽，不报窄。
+ *  每条用例只判定一次（重复 1 次）或只有一条用例时，它就是按轮次算的 Wilson 区间；各用例结果完全一致（离散度为 0、宽度估不出）时，用那个用例级 Wilson。 */
+export function clusteredInterval(cases: Array<[number, number]>): [number, number] | null {
+  const judged = cases.filter(([, m]) => m > 0);
+  const n = judged.length;
+  if (n === 0) return null;
+  const total = judged.reduce((s, [, m]) => s + m, 0);
+  const passes = judged.reduce((s, [y]) => s + y, 0);
+  if (n === 1 || total === n) return wilson(passes, total);
+  const byCase = wilson(judged.reduce((s, [y, m]) => s + y / m, 0), n);
+  const share = passes / total;
+  const spread = judged.reduce((s, [y, m]) => s + (y - share * m) ** 2, 0);
+  if (spread === 0) return byCase;
+  const se = Math.sqrt((n / (n - 1)) * spread) / total;
+  const t = studentTCrit(0.95, n - 1);
+  const lo = Math.min(Math.max(share - t * se, 0), 1) + 0;
+  const hi = Math.min(Math.max(share + t * se, 0), 1) + 0;
+  if (byCase == null) return [lo, hi];
+  return [Math.min(lo, byCase[0]), Math.max(hi, byCase[1])];
+}
