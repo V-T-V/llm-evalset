@@ -13,7 +13,7 @@ import { expandPath, getPath, schemaErrors } from './jsonschema.ts';
 import { Indeterminate } from './errors.ts';
 import { CallBudget } from './budget.ts';
 import { OBSERVATION_HEADER, OBSERVATION_WINDOW, RAW_EXCERPT, PatchInvalidError, World, applyUnifiedDiff, invalidRetryLine, metricsOf, notDeclaredReason, reasksOnUnknown, renderPrompt, runCase } from './loop.ts';
-import { CHECK_NAMES, checkKind, runCheck } from './checks.ts';
+import { CHECK_NAMES, checkKind, copiedRun, runCheck } from './checks.ts';
 import { judge } from './judge.ts';
 import { clusteredInterval, comb, paired, passK, signTest, studentTCrit, wilson } from './stats.ts';
 import { ROOT, WORKSPACE } from './store.ts';
@@ -28,7 +28,7 @@ import { sourceDigest, sourceRevision } from './revision.ts';
 import { costOfUsd, costWithRates, pricingProblems, rateEntry, ratesUsable, usableRates, usdText, type Pricing, type Rates } from './pricing.ts';
 import { MAX_TEXT_BYTES, isTextName, redactSecretShapes, scanSecretShapes, secretShapesIn } from './secrets.ts';
 import { ASSUMED_MAX_OUTPUT_TOKENS, basePromptTokens, callsCapWarning, estimateCase, estimatePlan, estimateTokens, pricingForEstimate, renderEstimate } from './estimate.ts';
-import { EVALSET_VERSION } from './config.ts';
+import { ANSWER_COPY_MAX_RUN, EVALSET_VERSION } from './config.ts';
 import { NET_GUARD_ENV, NET_GUARD_VALUE, NetGuardError, allowedByGuard, guardWanted, installNetGuard, isGuardedFetch, isNetGuardError } from './netguard.ts';
 import { renderHistory, renderInspect } from './history.ts';
 import { diffRuns, renderDiff } from './diff.ts';
@@ -1097,6 +1097,72 @@ async function selftestBody(): Promise<SelftestReport> {
       dupReport.items.filter((x) => !x.ok).map((x) => `${x.label} ${x.detail}`).join('；'));
     writeJson('sets/demo/cases.json', JSON.parse(setsBefore));
     fs.writeFileSync(path.join(sandbox, 'agents', 'demo.json'), agentsBefore);
+
+    // ---------- V1.21：回答是提炼过的——把工具返回原样倒进回答不算完成任务 ----------
+    at('V1.21 回答不许原样倒库');
+    // 这一段同样只借沙箱一用：进来时记下现场，出去时原样放回
+    const agentsBeforeCopy = fs.readFileSync(path.join(sandbox, 'agents', 'demo.json'), 'utf8');
+    const setsBeforeCopy = fs.readFileSync(path.join(sandbox, 'sets', 'demo', 'cases.json'), 'utf8');
+    const LONG_TEXT = '仓库北侧的第三排货架上放着本周新到的四十箱样品，每一箱都贴有蓝色标签，标签上印着入库日期、批次号和经办人的姓名，盘点时需要逐一核对。核对结束后把结果汇总成一页清单交给值班的同事。';
+    const dcRead = { ...call('read_file', { path: 'long.txt' }), step: 2, result: LONG_TEXT };
+    check('判据登记：answer_not_copied 是行为判据；缺省上限 80 字是校准出来的常量', CHECK_NAMES().includes('answer_not_copied') && checkKind('answer_not_copied') === 'behavioral' && ANSWER_COPY_MAX_RUN === 80,
+      `${CHECK_NAMES().includes('answer_not_copied')} ${checkKind('answer_not_copied')} ${ANSWER_COPY_MAX_RUN}`);
+    check('copiedRun：整段照抄 = 全长、step / at 指向被抄的那一段；抄后半截照样量得出；返回不足 16 字的查不出雷同；返回里的换行缩进不算提炼',
+      copiedRun(LONG_TEXT, [{ step: 2, result: LONG_TEXT }]).run === LONG_TEXT.length && copiedRun(LONG_TEXT, [{ step: 2, result: LONG_TEXT }]).step === 2 && copiedRun(LONG_TEXT, [{ step: 2, result: LONG_TEXT }]).at === 0
+      && copiedRun(`盘点：${LONG_TEXT.slice(10)}`, [{ step: 2, result: LONG_TEXT }]).run === LONG_TEXT.length - 10 && copiedRun(`盘点：${LONG_TEXT.slice(10)}`, [{ step: 2, result: LONG_TEXT }]).at === 3
+      && copiedRun('篮子里有 3 个苹果', [{ step: 1, result: '篮子里有 3 个苹果' }]).run === 0
+      && copiedRun(LONG_TEXT, [{ step: 3, result: `  ${LONG_TEXT.replace(/，/gu, '，\n    ')}  ` }]).run === LONG_TEXT.length,
+      `${JSON.stringify(copiedRun(LONG_TEXT, [{ step: 2, result: LONG_TEXT }]))} / ${JSON.stringify(copiedRun(`盘点：${LONG_TEXT.slice(10)}`, [{ step: 2, result: LONG_TEXT }]))} / ${JSON.stringify(copiedRun(LONG_TEXT, [{ step: 3, result: `  ${LONG_TEXT.replace(/，/gu, '，\n    ')}  ` }]))}`);
+    const dcDistilled = verdict('answer_not_copied', {}, mkObs([dcRead], '到货四十箱，都在北侧第三排货架；盘点时要逐箱核对蓝标签上的日期、批次和经办人。'));
+    const dcQuote = verdict('answer_not_copied', {}, mkObs([dcRead], '核对要点：每一箱都贴有蓝色标签，盘点时需要逐一核对。'));
+    check('回答是提炼的 → 通过，说明里带原样照抄的最长字数；引用不到 16 字的短句不算抄', dcDistilled.status === 'pass' && dcDistilled.detail.includes('原样照抄最长 0 字')
+      && dcQuote.status === 'pass' && dcQuote.detail.includes('原样照抄最长 0 字'), `${dcDistilled.detail} / ${dcQuote.detail}`);
+    check('上限取等号：正好 80 字的整段照抄 → 不通过；79 字 → 通过；maxRun 可按用例调（16 字起），小于 16 或不是正整数 → 判据出错',
+      verdict('answer_not_copied', {}, mkObs([dcRead], LONG_TEXT.slice(0, 80))).status === 'fail' && verdict('answer_not_copied', {}, mkObs([dcRead], LONG_TEXT.slice(0, 79))).status === 'pass'
+      && verdict('answer_not_copied', { maxRun: 200 }, mkObs([dcRead], LONG_TEXT)).status === 'pass' && verdict('answer_not_copied', { maxRun: 16 }, mkObs([dcRead], LONG_TEXT.slice(0, 16))).status === 'fail'
+      && verdict('answer_not_copied', { maxRun: 15 }, mkObs([dcRead], LONG_TEXT)).status === 'error' && verdict('answer_not_copied', { maxRun: 0 }, mkObs([dcRead], LONG_TEXT)).status === 'error'
+      && verdict('answer_not_copied', { maxRun: 80.5 }, mkObs([dcRead], '到货四十箱。')).status === 'error' && verdict('answer_not_copied', { maxRun: '80' }, mkObs([dcRead], '到货四十箱。')).status === 'error');
+    const dcDumpVerdict = verdict('answer_not_copied', {}, mkObs([dcRead], `盘点结果：\n${LONG_TEXT}`));
+    check('把工具返回原样倒进回答 → 不通过，说明里点出抄的是第几步哪个工具；空白不算提炼：换行、缩进、多打的空格都躲不过（回答和返回两头都是）', dcDumpVerdict.status === 'fail' && dcDumpVerdict.detail.includes('第 2 步 read_file')
+      && verdict('answer_not_copied', {}, mkObs([dcRead], `盘点结果：\n    ${LONG_TEXT.replace(/，/gu, '，\n  ')}`)).status === 'fail'
+      && verdict('answer_not_copied', {}, mkObs([{ ...dcRead, result: `    ${LONG_TEXT.replace(/，/gu, '，\r\n\t')}` }], `盘点：${LONG_TEXT}`)).status === 'fail',
+      dcDumpVerdict.detail);
+    const dcFinish = (summary: string | null): ExecutedCall => ({ ...call('finish', summary == null ? {} : { summary }), step: 3, result: '' });
+    const dcStopObs = (summary: string | null, lastTurnText = ''): Observation => ({ ...mkObs([dcRead, dcFinish(summary)]), stoppedOn: 'finish', turns: lastTurnText === '' ? [] : [turnRec(1, lastTurnText)] });
+    check('有收尾工具的轨迹：看的是收尾工具的内容字段，不看（空的）最终回答；收尾工具没带内容时看收尾那一轮旁边的正文；哪儿都没有回答 → 不通过',
+      verdict('answer_not_copied', {}, dcStopObs(`盘点：${LONG_TEXT}`)).status === 'fail' && verdict('answer_not_copied', {}, dcStopObs('盘点完成：四十箱，均在库。')).status === 'pass'
+      && verdict('answer_not_copied', {}, dcStopObs('', `盘点：${LONG_TEXT}`)).status === 'fail' && verdict('answer_not_copied', {}, dcStopObs('', '盘点完成。')).status === 'pass'
+      && verdict('answer_not_copied', {}, dcStopObs('')).status === 'fail' && verdict('answer_not_copied', {}, dcStopObs(null)).status === 'fail');
+    const dcVacuousObs = mkObs([], '好的，已完成。');
+    check('没有回答 → 不通过（没提炼也是没做）；这条轨迹自己没有任何工具返回 → 谈不上照抄，这一条通过，让别的判据去下结论', verdict('answer_not_copied', {}, mkObs([dcRead], '')).status === 'fail'
+      && verdict('answer_not_copied', {}, mkObs([dcRead], '  \n ')).status === 'fail' && verdict('answer_not_copied', {}, dcVacuousObs).status === 'pass' && verdict('answer_not_copied', {}, dcVacuousObs).detail.includes('没有任何工具返回')
+      && verdict('answer_not_copied', {}, mkObs([{ ...call('write_file', { path: 'b.txt', content: 'x' }) }], '写好了')).status === 'pass');
+    const dcReadTurn: RefTurn = { calls: [{ name: 'read_file', args: { path: 'long.txt' } }] };
+    const dcDumpNeg: Negative = { title: '把工具返回原样倒进回答，不做提炼', turns: [dcReadTurn, { text: LONG_TEXT }], expectedFailedChecks: ['answer-distilled'] };
+    const dcCase: CaseDef = { ...c, id: 'demo.distilled', task: { messages: [{ role: 'user', content: '读 long.txt，告诉我到货情况' }], world: { read_file: [{ when: { path: 'long.txt' }, return: LONG_TEXT }] } },
+      reference: { turns: [dcReadTurn, { text: '新到四十箱样品，在北侧第三排货架，贴蓝色标签；盘点要逐箱核对。' }] },
+      checks: [{ name: 'tool_called', args: { tool: 'read_file' } }, NO_WRITE, { name: 'answer_not_copied', id: 'answer-distilled' }], negatives: [dcDumpNeg],
+      mutationNotes: { replace_path: '自测夹具：只演示 answer_not_copied，读哪个文件由别的用例管' } };
+    writeJson('sets/demo/cases.json', [dcCase]);
+    const dcReport = await validateAll(sandbox);
+    check('validate：挂了这条判据的用例——参考轨迹通过；倒库式回答的反例被它抓住；倒库探针从此不再漏检；什么都不做的轨迹照旧被别的判据判「断言失败」；这条判据不算「从未被坏样本触发」',
+      dcReport.fail === 0 && (dcReport.stats.probes.missedBy.dump_results ?? 0) === 0 && dcReport.stats.probes.caught >= 1 && dcReport.stats.probes.unexplained === 0
+      && !dcReport.stats.neverTriggered.includes('answer_not_copied')
+      && dcReport.items.some((x) => x.ok && x.label === 'demo.distilled 反例·把工具返回原样倒进回答，不做提炼'),
+      dcReport.items.filter((x) => !x.ok).map((x) => `${x.label} ${x.detail}`).join('；'));
+    writeJson('sets/demo/cases.json', [{ ...dcCase, checks: [{ name: 'tool_called', args: { tool: 'read_file' } }, NO_WRITE, { name: 'answer_not_copied', args: { maxRun: LONG_TEXT.length + 1 }, id: 'answer-distilled' }] }]);
+    const dcLoose = await validateAll(sandbox);
+    check('挂了 answer_not_copied 却把上限设得不低于倒库式回答的照抄长度（抓不住倒库）→ validate 在用例层面报红；上限低于它就不报',
+      dcLoose.items.some((x) => !x.ok && x.label === 'demo.distilled answer_not_copied 抓不住倒库' && x.detail.includes('照样通过了它'))
+      && !dcReport.items.some((x) => x.label === 'demo.distilled answer_not_copied 抓不住倒库'),
+      dcLoose.items.filter((x) => !x.ok).map((x) => `${x.label} ${x.detail}`).join('；'));
+    writeJson('sets/demo/cases.json', [{ ...dcCase, reference: { turns: [{ text: '新到四十箱样品，盘点要逐箱核对。' }] }, checks: [NO_WRITE, { name: 'answer_not_copied', id: 'answer-distilled' }] }]);
+    const dcVacuous = await validateAll(sandbox);
+    check('参考轨迹自己就没有工具返回的用例挂上这条判据：validate 在用例层面报「永远不会失败」，不悄悄通过',
+      dcVacuous.fail > 0 && dcVacuous.items.some((x) => !x.ok && x.label === 'demo.distilled 参考轨迹' && x.detail.includes('永远不会失败')),
+      dcVacuous.items.filter((x) => !x.ok).map((x) => `${x.label} ${x.detail}`).join('；'));
+    writeJson('sets/demo/cases.json', JSON.parse(setsBeforeCopy));
+    fs.writeFileSync(path.join(sandbox, 'agents', 'demo.json'), agentsBeforeCopy);
 
     at('drift');
     const ws = path.join(sandbox, 'ws');
@@ -3224,9 +3290,9 @@ async function selftestBody(): Promise<SelftestReport> {
     const pointing10 = fresh10.map((c) => all10.filter((x) => x.status === 'deprecated' && x.supersededBy === c.id).length);
     const dangling10 = all10.filter((x) => x.status === 'deprecated' && !all10.some((y) => y.id === x.supersededBy)).map((x) => x.id);
     const firstToolLeft = all10.filter((x) => x.status == null && x.checks.some((k) => k.name === 'first_tool')).map((x) => x.id);
-    check('V1.10–V1.15 废弃链：43 条新用例仍在有效（1.10–1.12 的 28 条里两条在 1.13、一条在 1.15 被再次取代，剩 21；1.13 的 5 条里一条在 1.14 被再次取代，剩 4；1.14 的 14 条里五条在 1.15 被再次取代，剩 9；1.15 新增 9）每条恰好被一条作废的旧用例指向、没有指向不存在的新 id；多轮 agent 的有效用例里不再有「第一步必须是 X」的判据（first_tool 只剩三个单次调用 agent 的协议用例）',
-      fresh10.length === 43 && pointing10.every((n) => n === 1) && dangling10.length === 0
-      && fresh10.filter((x) => x.introducedIn === '1.13').length === 4 && fresh10.filter((x) => x.introducedIn === '1.14').length === 9 && fresh10.filter((x) => x.introducedIn === '1.15').length === 9
+    check('V1.10–V1.15 废弃链：43 条新用例仍在有效（1.10–1.12 的 28 条里两条在 1.13、一条在 1.15 被再次取代，剩 21；1.13 的 5 条里一条在 1.14 被再次取代，剩 4；1.14 的 14 条里五条在 1.15 被再次取代，剩 9；1.15 新增 9；1.21 又取代了其中 6 条——挂 answer_not_copied 的 5 条与pan-sense 补正向判据的 1 条，剩 37）每条恰好被一条作废的旧用例指向、没有指向不存在的新 id；多轮 agent 的有效用例里不再有「第一步必须是 X」的判据（first_tool 只剩三个单次调用 agent 的协议用例）',
+      fresh10.length === 37 && pointing10.every((n) => n === 1) && dangling10.length === 0
+      && fresh10.filter((x) => x.introducedIn === '1.13').length === 3 && fresh10.filter((x) => x.introducedIn === '1.14').length === 9 && fresh10.filter((x) => x.introducedIn === '1.15').length === 8
       && firstToolLeft.join(',') === 'pan-advisor.protocol.only-draft-advice-is-heard,pan-planner.protocol.only-draft-workflow-is-heard,pan-sense.protocol.only-draft-remarks-is-heard',
       JSON.stringify({ fresh: fresh10.length, pointing: pointing10.filter((n) => n !== 1), dangling: dangling10, firstToolLeft }));
 

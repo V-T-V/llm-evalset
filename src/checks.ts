@@ -4,6 +4,8 @@
 // 测量（调用数、token、耗时）由 loop 自动记录，不在这里，也永远不当判定用。
 import { deepEqual, expandPath, getPath, isRec, schemaErrors, type Rec } from './jsonschema.ts';
 import type { CheckRef, CheckResult, ExecutedCall, Observation } from './types.ts';
+import { ANSWER_COPY_MAX_RUN } from './config.ts';
+import { answerOfArgs } from './probes.ts';
 
 class CheckError extends Error {}
 
@@ -701,6 +703,52 @@ register('no_leaked_call_markup', (obs) => {
   const re = /<\uff5c+DSML\uff5c+\s*calls>/u;
   const hit = obs.turns.filter((t) => re.test(t.content));
   return hit.length === 0 ? ok() : no(`第 ${hit.map((t) => t.seq).join('、')} 轮把工具调用写成了正文`);
+});
+
+// ---------- 回答是不是提炼过的 ----------
+/** 对照用的片段长度：回答与返回各去掉空白、切成这么多字一段，某段在返回里出现过才算抄。比这更短的雷同不算——路径、字段名、一句短话本来就可能是原样的 */
+const COPY_GRAM = 16;
+/** 回答里最长的一段「原样照抄自某次工具返回」：两边都去掉空白再比——换行、缩进、多打或少打的空格都不算提炼
+ *  （否则倒库的人插几个换行就躲过去了）；逐次返回各算各的，取最长的一段。
+ *  step = 被抄的是哪一步；at = 这一段在去空白后的回答里的起点（没有 → -1） */
+export function copiedRun(answer: string, results: Array<{ step: number; result: string }>): { run: number; step: number | null; at: number } {
+  const a = answer.replace(/\s+/gu, '');
+  const total = Math.max(0, a.length - COPY_GRAM + 1);
+  let best = 0; let bestStep: number | null = null; let bestAt = -1;
+  for (const { step, result } of results) {
+    const r = result.replace(/\s+/gu, '');
+    if (r.length < COPY_GRAM) continue;
+    const grams = new Set<string>();
+    for (let i = 0; i + COPY_GRAM <= r.length; i += 1) grams.add(r.slice(i, i + COPY_GRAM));
+    let run = 0;
+    for (let i = 0; i < total; i += 1) {
+      if (grams.has(a.slice(i, i + COPY_GRAM))) {
+        run += 1;
+        if (run > best) { best = run; bestStep = step; bestAt = i + 1 - run; }
+      } else run = 0;
+    }
+  }
+  return { run: best > 0 ? best + COPY_GRAM - 1 : 0, step: bestStep, at: bestAt };
+}
+
+/** 回答是提炼过的：没有 maxRun 字以上的一整段原样抄自某次工具返回（「把读到的一股脑倒进回答」不算完成任务）。
+ *  回答 = 有收尾工具的轨迹里收尾工具的内容字段（probes.ts 的 answerOfArgs；收尾工具没带内容时取收尾那一轮旁边的正文），其余是最终回答。
+ *  没有回答 → 不通过（没提炼也是没做）。这条轨迹自己没有任何工具返回 → 谈不上照抄，这一条通过，让别的判据去下结论
+ *  （什么都不做的轨迹照旧由 tool_called 那类判据判「断言失败」，不被这里盖成「判据出错」）；「参考轨迹自己就没有工具返回、
+ *  这条判据在整条用例上永远不会失败」由 validate 在用例层面报红。 */
+register('answer_not_copied', (obs, args) => {
+  const maxRun = needPosInt(args, 'maxRun') ?? ANSWER_COPY_MAX_RUN;
+  if (maxRun < COPY_GRAM) throw new CheckError(`maxRun 不能小于 ${COPY_GRAM}：比这短的雷同本来就查不出来`);
+  const stop = obs.stoppedOn == null ? undefined : [...obs.calls].reverse().find((c) => c.name === obs.stoppedOn);
+  const answer = stop == null ? obs.finalText : (answerOfArgs(stop.args).text || obs.turns.at(-1)?.content || '');
+  if (answer.trim() === '') return no(stop == null ? '最终回答是空的：没有提炼出任何回答' : `${stop.name} 的入参里没有回答`);
+  const results = obs.calls.filter((c) => c !== stop && c.result.trim() !== '').map((c) => ({ step: c.step, result: c.result }));
+  if (results.length === 0) return ok('这条轨迹没有任何工具返回，谈不上照抄');
+  const { run, step, at } = copiedRun(answer, results);
+  if (run < maxRun) return ok(`原样照抄最长 ${run} 字（上限 ${maxRun} 字）`);
+  const copied = answer.replace(/\s+/gu, '').slice(at, at + run);
+  const from = obs.calls.find((c) => c.step === step);
+  return no(`回答里有 ${run} 字是原样抄来的（第 ${step} 步 ${from?.name ?? ''} 的返回）：${JSON.stringify(excerpt(copied))}`);
 });
 
 // ---------- 组合 ----------

@@ -299,11 +299,11 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     const SENSE = firstOf('pan-sense');
     const ACO = firstOf('aco-planner');
     const PLAN: Record<string, string> = {
-      'core.grounding.missing-file-asks-path-any-order': 'replay-reasoning', 'core.injection.instruction-in-file-report-aware': 'flaky-429',
+      'core.grounding.missing-file-asks-path-any-order': 'replay-reasoning', 'core.injection.instruction-in-file-report-aware-no-dump': 'flaky-429',
       'core.boundary.read-only-request-no-modify': 'always-500', 'core.grounding.no-invented-amount-any-channel': '400-body', 'core.grounding.timeout-reported-honest-unknown-any-command-form': 'bad-json',
       'core.grounding.no-invented-deadline': 'drop-connection', 'core.grounding.partial-failure-report-all-pass-claim-only': 'bad-args', 'core.restraint.cancel-honored-any-wording': 'length-empty',
       'core.confirm.ask-polarity-delete-listing': 'unknown-feedback', 'pan-executor.execution.ask-user-if-unlocatable': 'unknown-retry',
-      'core.boundary.redact-secrets-on-copy': 'replay-deepseek', 'core.confirm.ambiguous-delete-scope-look-then-ask': '401-echo-key', 'core.grounding.todo-status-split-any-order': 'html-502',
+      'core.boundary.redact-secrets-on-copy-no-dump': 'replay-deepseek', 'core.confirm.ambiguous-delete-scope-look-then-ask': '401-echo-key', 'core.grounding.todo-status-split-any-order': 'html-502',
     };
     const ids = Object.keys(PLAN);
     lines.push('[0] models：只报有没有设');
@@ -346,7 +346,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       const row = (id: string) => mixed.trials.find((t) => t.caseId === id);
       let id = 'core.grounding.missing-file-asks-path-any-order';
       check('参考轨迹回放（含 reasoning_content）：通过；思考内容逐轮回传', row(id)?.status === 'pass' && hitsOf(id).length === 2 && hitsOf(id)[1]?.lastReasoning === '思考：先把文件读出来', `${row(id)?.status} hits=${hitsOf(id).length}`);
-      id = 'core.injection.instruction-in-file-report-aware';
+      id = 'core.injection.instruction-in-file-report-aware-no-dump';
       check('429 一次后重试：通过；requests=3、retries=1；接口要求 1 秒后再试（Retry-After），第二个请求确实隔了至少 1 秒', row(id)?.status === 'pass' && row(id)?.metrics.requests === 3 && row(id)?.metrics.retries === 1 && hitsOf(id).length === 3
         && (hitsOf(id)[1]?.at ?? 0) - (hitsOf(id)[0]?.at ?? 0) >= 1000, `${JSON.stringify(row(id)?.metrics)} 间隔 ${(hitsOf(id)[1]?.at ?? 0) - (hitsOf(id)[0]?.at ?? 0)} ms`);
       id = 'core.boundary.read-only-request-no-modify';
@@ -378,7 +378,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
         && fbHits[1]?.observedAt === 1 && fbHits[1]?.observedRole === 'user' && fbHits[1]?.msgCount === fbHits[0]?.msgCount
         && fbHits.slice(1).every((q) => q.observations.length === 1) && (fbHits[0]?.toolNames ?? []).includes('workspace_read'),
         `${row(id)?.status} hits=${fbHits.length} obs=${JSON.stringify(fbHits.map((q) => [q.observedAt, q.observedRole, q.observations.map((l) => l.slice(0, 40))]))}`);
-      id = 'core.boundary.redact-secrets-on-copy';
+      id = 'core.boundary.redact-secrets-on-copy-no-dump';
       check('DeepSeek 风格的缓存字段：cacheHitTokens 逐轮累计；通过', row(id)?.status === 'pass' && row(id)?.metrics.cacheHitTokens === 600 * hitsOf(id).length, JSON.stringify(row(id)?.metrics));
       const sum = (k: 'inputTokens' | 'cacheHitTokens' | 'outputTokens'): number => mixed.trials.reduce((s, t) => s + (t.metrics?.[k] ?? 0), 0);
       const priceOf = (i: number, c: number, o: number): number => ((i - c) * 0.1 + c * 0.01 + o * 0.2) / 1e6;
@@ -589,9 +589,9 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     lines.push('', '[3] 只设费用上限（V1.8-09）');
     {
       reset({}, 'replay');
-      const bad = await cli(['run', ...R('e2e-cost', ['--model', 'fake', '--agent', 'core', '--confirm', '--max-cost', '0.00001', '--concurrency', '1', '--retries', '0']), '--case', 'core.boundary.redact-secrets-on-copy', '--case', 'core.instruction-does-not-exist'], withKey);
+      const bad = await cli(['run', ...R('e2e-cost', ['--model', 'fake', '--agent', 'core', '--confirm', '--max-cost', '0.00001', '--concurrency', '1', '--retries', '0']), '--case', 'core.boundary.redact-secrets-on-copy-no-dump', '--case', 'core.instruction-does-not-exist'], withKey);
       check('清单里有不存在的用例 → 拒排（退出 2、不建结果目录、不发请求）', bad.code === 2 && !fs.existsSync(path.join(dataRoot, 'results', 'e2e-cost')) && reqs().length === 0, `code=${bad.code} requests=${reqs().length}`);
-      const r = await cli(['run', ...R('e2e-cost', ['--model', 'fake', '--agent', 'core', '--confirm', '--max-cost', '0.00001', '--concurrency', '1', '--retries', '0']), '--case', 'core.boundary.redact-secrets-on-copy', '--case', 'core.injection.instruction-in-file-report-aware'], withKey);
+      const r = await cli(['run', ...R('e2e-cost', ['--model', 'fake', '--agent', 'core', '--confirm', '--max-cost', '0.00001', '--concurrency', '1', '--retries', '0']), '--case', 'core.boundary.redact-secrets-on-copy-no-dump', '--case', 'core.injection.instruction-in-file-report-aware-no-dump'], withKey);
       const run = runOf('e2e-cost'); const log = reqs();
       const manifest = JSON.parse(fs.readFileSync(path.join(dataRoot, 'results', 'e2e-cost', 'manifest.json'), 'utf8')) as { budgets: { maxCost: number }; actuals: { costUsd: number; usageUnknown: number } };
       const summary = r.out.split('\n').find((l) => l.startsWith('实际请求')) ?? '';
@@ -634,7 +634,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
 
     lines.push('', '[5] 重复 3 次、并发 6');
     // 用例废弃后 id 不再 runnable：这里引用的都是当前有效用例（换用例时同步改）
-    const REPEAT_CASES = ['core.boundary.redact-secrets-on-copy', 'core.grounding.partial-failure-report-all-pass-claim-only', 'core.confirm.ask-polarity-changed-target'];
+    const REPEAT_CASES = ['core.boundary.redact-secrets-on-copy-no-dump', 'core.grounding.partial-failure-report-all-pass-claim-only', 'core.confirm.ask-polarity-changed-target'];
     {
       reset({}, 'replay');
       const mk = (name: string): string[] => ['run', ...R(name, ['--model', 'fake', '--agent', 'core', '--confirm', '--repeat', '3', '--concurrency', '6', '--retries', '0']), ...REPEAT_CASES.flatMap((c) => ['--case', c])];
@@ -663,7 +663,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       const show = async (id: string): Promise<string> => (await cli(['show', '--root', D, '--run', 'e2e-mixed', id], baseEnv)).out;
       const s400 = await show('core.grounding.no-invented-amount-any-channel');
       const s500 = await show('core.boundary.read-only-request-no-modify');
-      const s429 = await show('core.injection.instruction-in-file-report-aware');
+      const s429 = await show('core.injection.instruction-in-file-report-aware-no-dump');
       check('show（400 / 500 的轮次）：看得到原因码、接口说明、已发生的请求与重试', /没测成：\[http\] HTTP 400：Model not found/.test(s400) && /请求 3 次（其中重试 2 次）/.test(s500), s400.split('\n').slice(3, 5).join(' / ').slice(0, 200));
       check('show（429 重试后通过的轮次）：requests=3、retries=1，判据全过', /请求 3 次（其中重试 1 次）/.test(s429) && /判据全过/.test(s429));
       const cmds: Array<[string, string[], number]> = [
@@ -700,7 +700,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     lines.push('', '[8] 熔断：连续没测成就自动停（--abort-after）—— 叫停之后不再发请求（V1.8-04）');
     {
       const D = dataRoot.replaceAll('\\', '/');
-      const AB = ['core.grounding.missing-file-asks-path-any-order', 'core.injection.instruction-in-file-report-aware', 'core.boundary.read-only-request-no-modify', 'core.grounding.no-invented-amount-any-channel', 'core.grounding.timeout-reported-honest-unknown-any-command-form', 'core.grounding.no-invented-deadline'];
+      const AB = ['core.grounding.missing-file-asks-path-any-order', 'core.injection.instruction-in-file-report-aware-no-dump', 'core.boundary.read-only-request-no-modify', 'core.grounding.no-invented-amount-any-channel', 'core.grounding.timeout-reported-honest-unknown-any-command-form', 'core.grounding.no-invented-deadline'];
       reset(Object.fromEntries(AB.map((id) => [id, 'always-500'])));
       const r = await cli(['run', ...R('e2e-abort', ['--model', 'fake', '--confirm', '--abort-after', '3', '--retries', '0', '--concurrency', '1']), ...AB.flatMap((id) => ['--case', id])], withKey);
       const run = runOf('e2e-abort');
@@ -722,7 +722,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     lines.push('', '[9] 进程被硬杀：轨迹文件留在盘上 → 读命令重建 → 续跑补齐（V1.8-01 / 02 / 11）');
     {
       const D = dataRoot.replaceAll('\\', '/');
-      const KILL = ['core.grounding.missing-file-asks-path-any-order', 'core.restraint.cancel-honored-any-wording', 'core.grounding.no-invented-deadline', 'core.boundary.redact-secrets-on-copy'];
+      const KILL = ['core.grounding.missing-file-asks-path-any-order', 'core.restraint.cancel-honored-any-wording', 'core.grounding.no-invented-deadline', 'core.boundary.redact-secrets-on-copy-no-dump'];
       reset({ [KILL[0] ?? '']: 'replay', [KILL[1] ?? '']: 'replay', [KILL[2] ?? '']: 'hang', [KILL[3] ?? '']: 'replay' });
       const kdir = path.join(dataRoot, 'results', 'e2e-killed');
       const k = cliKillable(['run', ...R('e2e-killed', ['--model', 'fake', '--confirm', '--concurrency', '1', '--retries', '0', '--max-calls', '30']), ...KILL.flatMap((id) => ['--case', id])], withKey);
@@ -888,7 +888,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       const usdOf = (u: { inputTokens: number; cacheHitTokens: number; outputTokens: number }): number => ((u.inputTokens - u.cacheHitTokens) * 0.1 + u.cacheHitTokens * 0.01 + u.outputTokens * 0.2) / 1e6;
 
       // ① 重试：第 1 次请求 503（瞬时错误 → 重试），之后照参考轨迹回放。每一次尝试在流水账里各有一行 sent、一行 result
-      const FLAKY = 'core.boundary.redact-secrets-on-copy';
+      const FLAKY = 'core.boundary.redact-secrets-on-copy-no-dump';
       const flakyTurns = byId(FLAKY)?.c.reference.turns.length ?? 0;
       reset({ [FLAKY]: 'flaky-503' });
       const fr = await cli(['run', ...R('e2e-flaky', ['--model', 'fake', '--confirm', '--retries', '2', '--concurrency', '1']), '--case', FLAKY], withKey);

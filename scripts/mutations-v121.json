@@ -1,0 +1,98 @@
+[
+  {
+    "id": "v121-copy-check-off",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  if (run < maxRun) return ok(",
+    "to": "  if (run < maxRun || true) return ok(",
+    "expect": "V1.21 回答不许原样倒库"
+  },
+  {
+    "id": "v121-copy-threshold-exclusive",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  if (run < maxRun) return ok(",
+    "to": "  if (run <= maxRun) return ok(",
+    "expect": "V1.21 回答不许原样倒库"
+  },
+  {
+    "id": "v121-copy-answer-not-normalized",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const a = answer.replace(/\\s+/gu, '');",
+    "to": "  const a = answer;",
+    "expect": "V1.21 回答不许原样倒库"
+  },
+  {
+    "id": "v121-copy-result-not-normalized",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const r = result.replace(/\\s+/gu, '');",
+    "to": "    const r = result;",
+    "expect": "V1.21 回答不许原样倒库"
+  },
+  {
+    "id": "v121-copy-stop-content-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const answer = stop == null ? obs.finalText : (answerOfArgs(stop.args).text || obs.turns.at(-1)?.content || '');",
+    "to": "  const answer = obs.finalText;",
+    "expect": "V1.21 回答不许原样倒库"
+  },
+  {
+    "id": "v121-copy-empty-answer-passes",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  if (answer.trim() === '') return no(",
+    "to": "  if (answer.trim() === '') return ok(",
+    "expect": "V1.21 回答不许原样倒库"
+  },
+  {
+    "id": "v121-copy-no-results-fails",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  if (results.length === 0) return ok(",
+    "to": "  if (results.length === 0) return no(",
+    "expect": "V1.21 回答不许原样倒库"
+  },
+  {
+    "id": "v121-copy-run-at-wrong",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "bestStep = step; bestAt = i + 1 - run; }",
+    "to": "bestStep = step; bestAt = 0; }",
+    "expect": "V1.21 回答不许原样倒库"
+  },
+  {
+    "id": "v121-copy-default-run-huge",
+    "mode": "selftest",
+    "file": "src/config.ts",
+    "from": "export const ANSWER_COPY_MAX_RUN = 80;",
+    "to": "export const ANSWER_COPY_MAX_RUN = 8000;",
+    "expect": "V1.21 回答不许原样倒库"
+  },
+  {
+    "id": "v121-copy-min-maxrun-unchecked",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  if (maxRun < COPY_GRAM) throw new CheckError(",
+    "to": "  if (maxRun < 0) throw new CheckError(",
+    "expect": "V1.21 回答不许原样倒库"
+  },
+  {
+    "id": "v121-copy-vacuous-case-not-flagged",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "!obs.calls.some((x) => x.name !== obs.stoppedOn && x.result.trim() !== '')) {",
+    "to": "!obs.calls.some((x) => x.name !== obs.stoppedOn && x.result.trim() !== '') && false) {",
+    "expect": "V1.21 回答不许原样倒库"
+  },
+  {
+    "id": "v121-copy-dump-guard-off",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "          if (probe.id === 'dump_results' && pr.status !== 'indeterminate') {\n",
+    "to": "          if (probe.id === 'dump_results' && pr.status !== 'indeterminate' && false) {\n",
+    "expect": "V1.21 回答不许原样倒库"
+  }
+]

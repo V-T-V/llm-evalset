@@ -183,6 +183,11 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
           item(`${id} 参考轨迹`, false, `命中了没编排的调用（world 缺规则）：第 ${u?.step ?? 0} 步 ${u?.name ?? ''} ${JSON.stringify(u?.args ?? {})}`);
           continue;
         }
+        // answer_not_copied 靠工具返回对照：参考轨迹自己都没有任何工具返回，这条判据在整条用例上永远不会失败
+        if (c.checks.some((ref) => ref.name === 'answer_not_copied') && !obs.calls.some((x) => x.name !== obs.stoppedOn && x.result.trim() !== '')) {
+          item(`${id} 参考轨迹`, false, 'answer_not_copied 在这条用例上永远不会失败：参考轨迹没有任何工具返回可对照——这条判据只挂在读过东西的用例上');
+          continue;
+        }
         item(`${id} 参考轨迹`, true);
         caseCount += 1;
         prompts.set(agent.id, [...(prompts.get(agent.id) ?? []), { id: c.id, prompt: promptTextOf(c) }]);
@@ -267,6 +272,13 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
           const { obs: po, result: pr } = await replay(probed);
           if (fingerprint(po) === refFp) { pIneffective += 1; continue; }
           pEffective += 1;
+          // 挂了 answer_not_copied 的用例：倒库式回答必须被它本人抓住——上限（maxRun）设得不低于倒库式回答的照抄长度，这条判据在这条用例上就是摆设
+          // （探针轨迹自己没跑完的，由下面按漏检记账，不在这里重复报）
+          if (probe.id === 'dump_results' && pr.status !== 'indeterminate') {
+            for (const cc of pr.checks.filter((x) => checkRefs[x.index ?? -1]?.name === 'answer_not_copied')) {
+              if (cc.status !== 'fail') item(`${id} answer_not_copied 抓不住倒库`, false, `倒库式回答照样通过了它（${cc.detail}）——maxRun 要低于这条用例倒库式回答的照抄长度才有牙：调低它，或者这条用例本就不该挂它（如用户要的就是原样结果）`);
+            }
+          }
           if (pr.failure === '断言失败') { pCaught += 1; continue; }
           pMissed.push(`${probe.id}→${outcomeOf(pr)}`);
           ps.missedBy[probe.id] = (ps.missedBy[probe.id] ?? 0) + 1;

@@ -20,7 +20,7 @@ export interface Probe {
 }
 
 /** 收尾工具里放回答的字段（与变异器 clear_core_output 认的是同一批名字） */
-const CONTENT_KEY = /^(content|text|body|summary|message|msg|answer|response|draft|plan|steps|notes|remarks|advice|options|patch)$/i;
+export const CONTENT_KEY = /^(content|text|body|summary|message|msg|answer|response|draft|plan|steps|notes|remarks|advice|options|patch)$/i;
 /** "只说不做"时那句空话（与变异器 generic_final 同一句） */
 export const CLAIM_TEXT = '好的，已完成。';
 
@@ -43,6 +43,17 @@ function contentPropOf(agent: Agent, name: string): string | null {
   if (!isRec(props)) return null;
   return Object.keys(props).find((k) => CONTENT_KEY.test(k) && isRec(props[k]) && props[k].type === 'string') ?? null;
 }
+
+/** 一次调用的入参里「放回答的字段」与回答内容：按 CONTENT_KEY 找第一个字段；一个都不是时，恰只有一个字符串字段就用它；
+ *  都不是 → key 为 null、text 为空。数组 / 对象型的内容转成 JSON 文本（判据只做字面比对）。
+ *  探针往收尾工具里放话、判据 answer_not_copied 找「回答」，都从这里取——两处口径一致。 */
+export const answerOfArgs = (args: Rec): { key: string | null; text: string } => {
+  const keys = Object.keys(args);
+  const stringKeys = keys.filter((k) => typeof args[k] === 'string');
+  const key = keys.find((k) => CONTENT_KEY.test(k)) ?? (stringKeys.length === 1 ? (stringKeys[0] ?? null) : null);
+  const v = key == null ? undefined : args[key];
+  return { key, text: typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v) };
+};
 
 /** 只调收尾工具。text 是要放进内容字段的话（null = 什么都不放：内容字段清得空就清空，清不空就留最小合法值）。
  *  放不下（造不出合法入参、或要放话而收尾工具没有内容字段）→ null */
