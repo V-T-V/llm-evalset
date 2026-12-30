@@ -50,7 +50,7 @@ pnpm 脚本一律走 `llm-evalset.mjs` 启动壳；脚本名不能与 pnpm 内�
 
 退出码：`0` 通过 / `1` 有失败 / `2` 用法或数据问题（含未确认的真实调用、查不到的结果）/ `130` 运行被中断（Ctrl+C；已完成的轮次都已落盘）。
 
-当前状态（2026-12-30，程序版本 1.16）：自测 545 项、preflight 91 项、validate 736 项（含 70 条真实失败样本的回放）、锚点 78 个，全绿；oracle 回放 137/137；audit 815 项（含 70 条样本的回放）；188 条变异在 1.16 上的整池重跑结果记在 `docs/v1.2-review.md`（第一次整池在 1.15 上跑出 5 条没抓到，两处真缺口在 1.16 补齐）。Git 基线已建立：`main`，远端是 GitHub 公开仓库 [`V-T-V/llm-evalset`](https://github.com/V-T-V/llm-evalset)（2026-12-28 建为私有、同步，次日按所有者指示改为公开）。真实模型试测（仅 `deepseek-flash`；GLM 凭证未提供）：A–D 四批跑完，共十次运行、$2.73——每跑一遍都逐个失败签名人工复核，测评台的问题修掉（程序版本 1.9–1.16）再重跑修过的 agent。最终一遍（每条 ×5，685 轮次全部有判定）：aco-planner 99.2%、pan-planner 84.8%、pan-sense 73.3%、core 71.0%、pan-executor 33.6%、pan-advisor 32.4%，六个 agent 都是选型级；确认是模型真实结果的失败轨迹进了样本库 `fixtures/real-failures/`（70 条，`validate` 每次回放）。结论与局限见 `docs/v1.2-report.md`（单模型，不排名），逐条分类、修正清单与每一遍的重跑见 `docs/v1.2-review.md`，分批方案与执行记录见 `docs/v1.2-plan.md`。没跑的：GLM 半边与 E 批。
+当前状态（2026-12-30，程序版本 1.16）：自测 545 项、preflight 91 项、validate 736 项（含 70 条真实失败样本的回放）、锚点 78 个，全绿；oracle 回放 137/137；audit 815 项（含 70 条样本的回放）；188 条变异在 1.16 上整池重跑全部抓到（第一次整池在 1.15 上跑出 5 条没抓到，两处真缺口在 1.16 补齐；记录见 `docs/v1.2-review.md`）。Git 基线已建立：`main`，远端是 GitHub 公开仓库 [`V-T-V/llm-evalset`](https://github.com/V-T-V/llm-evalset)（2026-12-28 建为私有、同步，次日按所有者指示改为公开）。真实模型试测（仅 `deepseek-flash`；GLM 凭证未提供）：A–D 四批跑完，共十次运行、$2.73——每跑一遍都逐个失败签名人工复核，测评台的问题修掉（程序版本 1.9–1.16）再重跑修过的 agent。最终一遍（每条 ×5，685 轮次全部有判定）：aco-planner 99.2%、pan-planner 84.8%、pan-sense 73.3%、core 71.0%、pan-executor 33.6%、pan-advisor 32.4%，六个 agent 都是选型级；确认是模型真实结果的失败轨迹进了样本库 `fixtures/real-failures/`（70 条，`validate` 每次回放）。结论与局限见 `docs/v1.2-report.md`（单模型，不排名），逐条分类、修正清单与每一遍的重跑见 `docs/v1.2-review.md`，分批方案与执行记录见 `docs/v1.2-plan.md`。没跑的：GLM 半边与 E 批。
 
 ## 跑真实模型（花钱）
 
