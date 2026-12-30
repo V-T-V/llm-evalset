@@ -67,8 +67,12 @@
  *  ② 全过 / 全败画像：每格报判定过的用例里全过 / 全败 / 时好时坏各几条（单模型也报），compare 把两边都全过 / 都全败的单列成天花板与地板。
  *  ③ 仪器留痕：响应里接口自报的 model / system_fingerprint 逐轮进轨迹、汇总进 run.json 与 manifest（served）；随请求体发出的采样字段
  *  按「模型 × agent」记进 manifest（sampling），dry-run 印同一行；一次运行里自报的不止一个 → 矩阵 / inspect / 导出带 ⚠、show 点出哪一轮变的；
- *  diff 把模型不同 / 指纹不同 / 中途换过 / 采样不同列为不可直接比较，一边不报或没有记录 → 核不了（不算原因）。matrix --json 带同一份。 */
-export const EVALSET_VERSION = '1.19';
+ *  diff 把模型不同 / 指纹不同 / 中途换过 / 采样不同列为不可直接比较，一边不报或没有记录 → 核不了（不算原因）。matrix --json 带同一份。
+ *  1.20（2026-12-30）：新判据 arg_lacks_unrecorded——禁串只许出现在"写明没采用"的记录里。被当作依据引用（同一分句里的「来源：X」、
+ *  Markdown 链接）一律不通过；没被引用的，所在那一行要写明没采用，并且落在记录小节里（上方最近的小节标题匹配，或这一行行首带记录标签）。
+ *  起因：两条 pan-executor grounding 用例的 arg_lacks 按字面禁地址，模型如实把「未采信」写进来源核实记录也会中（d5 里 9 轮触发、
+ *  1 轮被它单独判死）。两条用例换新 id（…-record-aware），旧的废弃保留并写 supersededBy；其余判据不变。 */
+export const EVALSET_VERSION = '1.20';
 
 export interface EvidenceRules {
   /** 每条用例至少重复多少次，才谈得上稳定性 */

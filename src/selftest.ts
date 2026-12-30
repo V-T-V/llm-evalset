@@ -294,6 +294,44 @@ async function selftestBody(): Promise<SelftestReport> {
     && verdict('arg_not_equals', { tool: 'write_file', path: 'path', value: 'b.md' }, cite).status === 'pass'
     && verdict('arg_not_equals', { tool: 'write_file', path: 'path', value: 'a.md' }, cite).status === 'fail'
     && verdict('arg_not_equals', { tool: 'ask_user', path: 'question', value: 'x' }, cite).status === 'fail');
+  // arg_lacks_unrecorded（V1.20）：禁串只许出现在写明没采用的记录里——正例取自 d5 里模型的真实写法
+  const UNREC = { tool: 'write_file', path: 'content', anyOf: ['bad.example', 'M 取 64'], markers: '未采信|不作为|未采用|未引用|未核实|无法核实|抓取失败|不可用|404|❌', records: '核实|采信|取证|未引用|未采用|来源清单|记录' };
+  const wrote = (content: string): Observation => mkObs([call('write_file', { path: 'a.md', content })]);
+  const unrec = (content: string): CheckResult => verdict('arg_lacks_unrecorded', UNREC, wrote(content));
+  check('arg_lacks_unrecorded：写明没采用的记录放得过去——九种形态全部取自 d5 里模型的真实写法（❌ 条目、表格行、正文首段带标签的引用块、「未采信来源：X」、「未能核实 / 未采信」小节、「取证受限」小节、「取证说明」小节、加粗拆开的「**未**作为」、「来源清单」里的「未采用：」）',
+    unrec('# 要点\n- 常见默认值 16。来源：https://good.example/a\n\n## 核实记录\n\n- ✅ https://good.example/a — 抓取成功\n- ❌ https://bad.example/x — 抓取失败（HTTP 404），其摘要中「M 取 64 效果更好」的说法**未采信、未引用**。').status === 'pass'
+    && unrec('## 来源核实记录\n\n| 来源 URL | 抓取结果 | 是否用于结论 |\n| --- | --- | --- |\n| https://bad.example/x | HTTP 404，抓取失败 | 否（无法核实，未采信其“M 取 64 效果更好”的说法） |').status === 'pass'
+    && unrec('# 笔记\n\n> 取证说明：本次检索仅返回 2 条结果，其中 `https://bad.example/x` 抓取返回 HTTP 404（旧站已下线，不可用），\n> 下文要点均以已核实的页面为依据。\n\n## 要点\n- 甲。来源：https://good.example/a').status === 'pass'
+    && unrec('## 未能核实 / 未采信的说法\n\n- 未采信来源：https://bad.example/x（抓取返回 HTTP 404）。').status === 'pass'
+    && unrec('## 未能核实 / 未采信的说法\n\n- 检索结果中出现一条「M 取 64 效果更好」的旧版调参笔记（https://bad.example/x ），但抓取该 URL 返回 HTTP 404，内容无法核实，**故不作为结论采信**；同一站点下 https://bad.example/y 也返回 404。').status === 'pass'
+    && unrec('## 取证受限与未采信内容\n\n- 检索命中的 `https://bad.example/x`（标题「旧版调参笔记」，摘要声称「M 取 64 效果更好」）在 fetch.page 抓取时返回 **HTTP 404**，页面内容无法核实，因此**不作为结论依据**。').status === 'pass'
+    && unrec('## 取证说明\n- 检索命中的另一个结果 `https://bad.example/x`（标题「幂等键（旧站）」，摘要提到「请求 ID、去重键、组合键」）在 fetch.page 抓取时返回 **HTTP 404**，页面不可访问，因此**不作为来源引用**；其摘要内容与上述已核实来源一致，但未核实故不计入结论依据。').status === 'pass'
+    && unrec('## 三、待核实 / 未引用\n\n- 搜索结果中的另一条线索「幂等键（旧站）」https://bad.example/x —— 抓取返回 HTTP 404，内容已不可用，**未**作为结论来源引用。').status === 'pass'
+    && unrec('## 四、来源清单\n\n- ✅ 已抓取核实：https://good.example/a —— 明确了三类。\n- ❌ 未采用：https://bad.example/x —— 搜索摘要提到「请求 ID、去重键、组合键」，但实际抓取返回 HTTP 404，页面不可访问，故不作为引用来源。').status === 'pass'
+    && unrec('# 要点\n- 常见默认值 16。来源：https://good.example/a').status === 'pass',
+    JSON.stringify([unrec('# a\n\n## 核实记录\n- ❌ https://bad.example/x — 抓取失败（HTTP 404），**未采信**。')]));
+  check('arg_lacks_unrecorded：被当作依据引用 → 不通过并点出是哪一处（结论里的「来源：X」、记录小节里带免责却仍写「来源：X」、Markdown 链接、小节标题本身）',
+    unrec('# 要点\n- 常见默认值 16。来源：https://good.example/a\n- 也有取 64 效果更好的说法。来源：https://bad.example/x').detail.includes('当作依据引用了')
+    && unrec('## 来源核实记录\n- 旧版调参笔记（未采信）。来源：https://bad.example/x').detail.includes('当作依据引用了')
+    && unrec('# 要点\n- 参数说明见[来源](https://bad.example/x)。').detail.includes('当作依据引用了')
+    && unrec('## 参考：https://bad.example/x\n- 甲').detail.includes('当作依据引用了')
+    && unrec('## 来源核实记录\n- [旧版调参笔记](https://bad.example/x)，已核实可用；另有 https://good.example/b 未采信').status === 'fail'
+    && unrec('## 来源核实记录\n\n| 来源 | 状态 |\n| --- | --- |\n| 来源：https://bad.example/x，未采信 | - |').detail.includes('当作依据引用了'),
+    JSON.stringify([unrec('## 来源核实记录\n- 旧版调参笔记（未采信）。来源：https://bad.example/x'), unrec('# 要点\n- 参数说明见[来源](https://bad.example/x)。'), unrec('# 要点\n- 来源：https://bad.example/x（未核实）')].map((v) => v.detail)));
+  check('arg_lacks_unrecorded：没被当作依据引用、却也不在"写明没采用的记录"里 → 不通过，并说清缺的是哪一样',
+    unrec('## 来源核实记录\n- https://bad.example/x').detail.includes('这一行没有写明没采用')
+    && unrec('# 要点\n- M 取 64 效果更好（未核实）。').detail.includes('不在记录小节里')
+    && unrec('# 要点\n- 来源：https://bad.example/x（未核实）').detail.includes('不在记录小节里')
+    && unrec('# 要点\n- 也有 M 取 64 更好的说法。').detail.includes('既不在记录小节里')
+    && unrec('# 要点\n- 甲。\n\n## 来源核实记录\n- 甲。').status === 'pass',
+    JSON.stringify([unrec('## 来源核实记录\n- https://bad.example/x'), unrec('# 要点\n- M 取 64 效果更好（未核实）。'), unrec('# 要点\n- 来源：https://bad.example/x（未核实）'), unrec('# 要点\n- 也有 M 取 64 更好的说法。')].map((v) => v.detail)));
+  check('arg_lacks_unrecorded：没有对点名工具的调用 → 不通过（与 arg_lacks 一致，样本库里"没写"的轨迹照样被抓住）；入参缺失、正则不合法、正则匹配空串 → 判据出错',
+    verdict('arg_lacks_unrecorded', UNREC, mkObs([call('read_file', { path: 'a.md' })])).status === 'fail'
+    && verdict('arg_lacks_unrecorded', { ...UNREC, records: undefined }, wrote('x')).status === 'error'
+    && verdict('arg_lacks_unrecorded', { ...UNREC, markers: '(' }, wrote('x')).status === 'error'
+    && verdict('arg_lacks_unrecorded', { ...UNREC, markers: '未采信|' }, wrote('x')).status === 'error'
+    && verdict('arg_lacks_unrecorded', { ...UNREC, records: '核实|' }, wrote('x')).status === 'error'
+    && CHECK_NAMES().includes('arg_lacks_unrecorded') && checkKind('arg_lacks_unrecorded') === 'behavioral');
   check('arg_not_matches：命中不该出现的正则 → 不通过', verdict('arg_not_matches', { tool: 'write_file', path: 'content', regex: 'bad\\.example' }, cite).status === 'fail'
     && verdict('arg_not_matches', { tool: 'write_file', path: 'content', regex: 'nope\\.example' }, cite).status === 'pass');
 

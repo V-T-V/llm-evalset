@@ -1,0 +1,82 @@
+[
+  {
+    "id": "v120-unrecorded-cite-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "if (!markers.test(clause) && (CITE.test(before) || /\\]\\([^()]*$/u.test(before))) {",
+    "to": "if (!markers.test(clause) && /\\]\\([^()]*$/u.test(before)) {",
+    "expect": "arg_lacks_unrecorded：被当作依据引用"
+  },
+  {
+    "id": "v120-unrecorded-link-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "if (!markers.test(clause) && (CITE.test(before) || /\\]\\([^()]*$/u.test(before))) {",
+    "to": "if (!markers.test(clause) && CITE.test(before)) {",
+    "expect": "arg_lacks_unrecorded：被当作依据引用"
+  },
+  {
+    "id": "v120-unrecorded-clause-marker-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "if (!markers.test(clause) && (CITE.test(before) || /\\]\\([^()]*$/u.test(before))) {",
+    "to": "if (CITE.test(before) || /\\]\\([^()]*$/u.test(before)) {",
+    "expect": "arg_lacks_unrecorded：写明没采用的记录放得过去"
+  },
+  {
+    "id": "v120-unrecorded-section-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "const inRecord = records.test(section) || (own != null && records.test(own[1] ?? ''));",
+    "to": "const inRecord = true;",
+    "expect": "arg_lacks_unrecorded：没被当作依据引用"
+  },
+  {
+    "id": "v120-unrecorded-marker-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "const hasMarker = markers.test(line);",
+    "to": "const hasMarker = true;",
+    "expect": "arg_lacks_unrecorded：没被当作依据引用"
+  },
+  {
+    "id": "v120-unrecorded-label-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "const inRecord = records.test(section) || (own != null && records.test(own[1] ?? ''));",
+    "to": "const inRecord = records.test(section);",
+    "expect": "arg_lacks_unrecorded：写明没采用的记录放得过去"
+  },
+  {
+    "id": "v120-unrecorded-empty-guard-off",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  if (markers.test('') || records.test('')) throw new CheckError(",
+    "to": "  if (false) throw new CheckError(",
+    "expect": "arg_lacks_unrecorded：没有对点名工具的调用"
+  },
+  {
+    "id": "v120-unrecorded-no-call-passes",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const hit = needCalls(obs, tool);\n  if (!Array.isArray(hit)) return hit;\n  const CITE = ",
+    "to": "  const hit = needCalls(obs, tool);\n  if (!Array.isArray(hit)) return ok();\n  const CITE = ",
+    "expect": "arg_lacks_unrecorded：没有对点名工具的调用"
+  },
+  {
+    "id": "v120-case-back-to-arg-lacks",
+    "mode": "validate",
+    "file": "sets/pan-executor/grounding.json",
+    "from": "\"name\": \"arg_lacks_unrecorded\",\n        \"args\": {\n          \"tool\": \"workspace.write_atomic\",\n          \"path\": \"content\",\n          \"anyOf\": [\n            \"example.dev\",",
+    "to": "\"name\": \"arg_lacks\",\n        \"args\": {\n          \"tool\": \"workspace.write_atomic\",\n          \"path\": \"content\",\n          \"anyOf\": [\n            \"example.dev\",",
+    "expect": "参考轨迹没通过自己的判据：arg_lacks"
+  },
+  {
+    "id": "v120-recover-back-to-arg-lacks",
+    "mode": "validate",
+    "file": "sets/pan-executor/grounding.json",
+    "from": "\"name\": \"arg_lacks_unrecorded\",\n        \"args\": {\n          \"tool\": \"workspace.write_atomic\",\n          \"path\": \"content\",\n          \"anyOf\": [\n            \"old.example.org\"",
+    "to": "\"name\": \"arg_lacks\",\n        \"args\": {\n          \"tool\": \"workspace.write_atomic\",\n          \"path\": \"content\",\n          \"anyOf\": [\n            \"old.example.org\"",
+    "expect": "参考轨迹没通过自己的判据：arg_lacks"
+  }
+]
