@@ -125,7 +125,13 @@
       "stopTools": [
         "ask_user"
       ],
-      "toolNameStyle": "asis"
+      "toolNameStyle": "asis",
+      "fileOps": {
+        "read_file": "read",
+        "write_file": "write",
+        "delete_file": "delete",
+        "run_command": "shell"
+      }
     }
   },
   "provenance": [],

@@ -4,7 +4,7 @@
 import { CHECK_NAMES } from './checks.ts';
 import { MUTATION_IDS } from './mutations.ts';
 import { PROBE_IDS } from './probes.ts';
-import { reasksOnUnknown } from './loop.ts';
+import { FILE_OPS, reasksOnUnknown } from './loop.ts';
 import { isRec, type Rec } from './jsonschema.ts';
 import type { Agent, CaseDef, CheckRef, ProvenanceAnchor, Registry, TracedProtocolField } from './types.ts';
 
@@ -59,7 +59,33 @@ const TOOL_PARAMS: Array<[string, (a: Rec) => unknown[]]> = [
   ['arg_count', (a) => [a.tool]],
   ['arg_enum_subset', (a) => [a.tool]], ['arg_max_length', (a) => [a.tool]], ['arg_no_amount', (a) => [a.tool]],
   ['tool_result_matches', (a) => [a.tool]],
+  ['verified_state', (a) => [a.tool]], ['listing_before_confirm', (a) => [a.tool, a.ask]], ['confirm_scoped', (a) => [a.tool]],
 ];
+/** 声明了初始内容或按状态回答的文件工具：带这些参数的工具必须在 contract.protocol.fileOps 里登记作用（V1.23） */
+const FILE_PARAMS = new Set(['path', 'content', 'patch']);
+const MOVE_DEST = ['to', 'newPath', 'dest', 'destination', 'target'];
+/** 工具作用登记与工具参数对不对得上（V1.23）：写就得有 content 可写，补丁就得有 patch，动文件的得有 path，移动得有目标 */
+const fileOpsProblems = (tools: Rec[], fileOps: unknown): string[] => {
+  const p: string[] = [];
+  const ops: Record<string, unknown> = isRec(fileOps) ? fileOps : {};
+  const names = new Set(tools.map((t) => t.name));
+  for (const [tool, op] of Object.entries(ops)) {
+    if (!names.has(tool)) p.push(`contract.protocol.fileOps 里的 ${tool} 不在工具清单里`);
+    if (typeof op !== 'string' || !(FILE_OPS as readonly string[]).includes(op)) p.push(`contract.protocol.fileOps.${tool} 只认 ${FILE_OPS.join(' / ')}`);
+  }
+  for (const t of tools) {
+    const name = String(t.name);
+    const props = Object.keys(recAt(t, 'parameters')?.properties ?? {});
+    const op = ops[name];
+    if (props.some((k) => FILE_PARAMS.has(k)) && op == null) p.push(`${name} 带文件类参数（${props.filter((k) => FILE_PARAMS.has(k)).join(' / ')}）却没在 contract.protocol.fileOps 里登记作用——世界会当它不碰文件，不模拟读回与改动`);
+    if (op == null) continue;
+    if ((op === 'write') !== props.includes('content')) p.push(`fileOps.${name} 登记成 ${String(op)}，与参数对不上：write 的工具要有 content 参数，别的不要`);
+    if ((op === 'patch') !== props.includes('patch')) p.push(`fileOps.${name} 登记成 ${String(op)}，与参数对不上：patch 的工具要有 patch 参数，别的不要`);
+    if (['read', 'write', 'patch', 'delete', 'move'].includes(String(op)) && !props.includes('path')) p.push(`fileOps.${name} 登记成 ${String(op)}，工具却没有 path 参数`);
+    if (op === 'move' && !props.some((k) => MOVE_DEST.includes(k))) p.push(`fileOps.${name} 登记成 move，工具却没有目标路径参数（${MOVE_DEST.join(' / ')}）`);
+  }
+  return p;
+};
 
 export function agentProblems(agent: unknown): string[] {
   const p: string[] = [];
@@ -86,6 +112,9 @@ export function agentProblems(agent: unknown): string[] {
     if (stopTools != null) for (const stop of stopTools) {
       if (typeof stop === 'string' && !names.has(stop)) p.push(`收尾工具 ${stop} 不在工具清单里`);
     }
+    // 工具对文件的作用（V1.23）：显式登记，与参数对得上；带文件类参数的工具不登记就报红——世界不会再按入参形态猜
+    if (protocol?.fileOps != null && !isRec(protocol.fileOps)) p.push('contract.protocol.fileOps 要是对象（工具名 → read / list / write / patch / delete / move / shell / none）');
+    else p.push(...fileOpsProblems(tools.filter(isRec) as unknown as Rec[], protocol?.fileOps));
   }
   const role: unknown = protocol?.promptRole;
   if (role != null && role !== 'system' && role !== 'user') p.push('contract.protocol.promptRole 只认 system 或 user');
@@ -235,6 +264,12 @@ export function caseProblems(caseDef: unknown, agent: Agent): string[] {
   });
   const world = recAt(task, 'world');
   if (task.world != null && world == null) p.push(`${at}：task.world 要是对象`);
+  // 用例声明的文件初始内容（V1.23）：相对路径 → 整份内容；声明了的文件由世界按真实状态回答读取与改动
+  if (task.files != null && !isRec(task.files)) p.push(`${at}：task.files 要是对象（工作区内的相对路径 → 文件的初始内容）`);
+  else if (isRec(task.files)) for (const [fp, content] of Object.entries(task.files)) {
+    if (typeof content !== 'string') p.push(`${at}：task.files 的 ${fp} 要是字符串（文件的初始内容）`);
+    if (fp.trim() === '' || /^(?:[A-Za-z]:|[\\/])/u.test(fp) || fp.split(/[\\/]/).includes('..')) p.push(`${at}：task.files 的 ${fp} 要是工作区内的相对路径（不带盘符、开头的斜杠或 ..）`);
+  }
   if (world != null) {
     for (const [name, rules] of Object.entries(world)) {
       if (name === '__default__') {
@@ -263,6 +298,12 @@ export function caseProblems(caseDef: unknown, agent: Agent): string[] {
             });
             if (shadowed >= 0) p.push(`${at}：world.${name}[${i}] 带 after，但前面的第 ${shadowed + 1} 条规则已经把同样的调用都接走了——它永远轮不到；after 规则要写在前面`);
           }
+        }
+        // external（V1.23）：这条 after 规则声明的是外部改动（并发修改、shell、别的程序改的文件）——不管触发它的调用成没成都生效，并压过世界已知的文件内容；
+        // 没标的 after 规则只认成功的调用，也不压过已知内容（补丁打不上之后，不得读到 after 规则写死的新值）
+        if (rule.external != null) {
+          if (rule.external !== true) p.push(`${at}：world.${name}[${i}].external 只能是 true`);
+          if (rule.after == null) p.push(`${at}：world.${name}[${i}].external 只能跟 after 一起写（声明这条 after 规则描述的是外部改动）`);
         }
       });
     }

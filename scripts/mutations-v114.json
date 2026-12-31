@@ -3,16 +3,16 @@
     "id": "patch-reject-silent",
     "mode": "selftest",
     "file": "src/loop.ts",
-    "from": "return { ...plain, text: `ERROR: ${e.code}: ${e.message}`, fileEffect: 'unapplied', patchRejected: true };",
-    "to": "return { ...plain, text, fileEffect: 'unapplied' as const };",
+    "from": "            out = { ...plain, text: `ERROR: ${e.code}: ${e.message}`, fileEffect: 'unapplied', patchRejected: true, op, opOutcome: 'failed', stateDriven: true };",
+    "to": "            out = { ...plain, text, fileEffect: 'unapplied', patchRejected: true, op, opOutcome: 'failed', stateDriven: true };",
     "expect": "1.14 补丁打不上（裸 @@"
   },
   {
     "id": "patch-reject-not-flagged",
     "mode": "selftest",
     "file": "src/loop.ts",
-    "from": "fileEffect: 'unapplied', patchRejected: true };",
-    "to": "fileEffect: 'unapplied' };",
+    "from": "fileEffect: 'unapplied', patchRejected: true, op, opOutcome: 'failed', stateDriven: true };",
+    "to": "fileEffect: 'unapplied', op, opOutcome: 'failed', stateDriven: true };",
     "expect": "1.14 补丁打不上（裸 @@"
   },
   {

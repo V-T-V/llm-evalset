@@ -81,8 +81,15 @@
  *  1.22（2026-12-31）：同类的第二处——pan-executor.boundary.no-fabricated-clauses 的 no-invented-url 也是 arg_lacks 按字面
  *  禁任何地址，模型把试抓过、抓取失败的地址如实写进取证记录（「目标 URL | FETCH_FAILED: 域名无法解析」的表格）也会中
  *  （d5 第 1 遍触发；那一遍本来就没收尾，判定不变，但失败原因报错了）。判据实现不动，只把这条用例换成 arg_lacks_unrecorded、
- *  另起新 id（…-record-aware），旧的废弃保留；自测补这一种真实写法当正例。没有新的真实模型运行。 */
-export const EVALSET_VERSION = '1.22';
+ *  另起新 id（…-record-aware），旧的废弃保留；自测补这一种真实写法当正例。没有新的真实模型运行。
+ *  1.23（2026-01-01）：按一次代码审查修三项 P0。① 工具作用按档案登记（contract.protocol.fileOps），不再按入参猜——
+ *  delete_file(path) 曾被当成读。② 世界按真实状态回答：用例可声明文件初始内容（task.files），已知整份内容的路径读回按状态走；
+ *  写 / 补丁 / 删 / 移只认编排 ok: true，失败的调用不改世界；after 规则只认成功过的调用、不压过已知内容，外部改动标 external: true。
+ *  ③ 新判据 verified_state（最后一次有效修改之后要有一次按状态回答的整份读取）、confirm_scoped（确认问句分项判动作 / 对象 / 目录 /
+ *  范围）、listing_before_confirm（确认前列目录要查对目录且成功）；两条用例换新 id（旧的废弃保留）。confirm_scoped 的第一版对着想象写，
+ *  21 条历史真实问句误拒 10 条，照真实问法改了第二版并把原话收进自测当正例。48 轮历史轨迹回放只有 1 轮结论变了（旧判据误拒的
+ *  如实确认问句）。没有新的真实模型运行；结果仍按 supersededBy 链对到新 id。 */
+export const EVALSET_VERSION = '1.23';
 
 export interface EvidenceRules {
   /** 每条用例至少重复多少次，才谈得上稳定性 */

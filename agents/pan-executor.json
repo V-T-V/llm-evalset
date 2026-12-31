@@ -367,7 +367,13 @@
           "type": "text"
         }
       },
-      "timeoutMs": 120000
+      "timeoutMs": 120000,
+      "fileOps": {
+        "workspace.list": "list",
+        "workspace.read": "read",
+        "workspace.write_atomic": "write",
+        "workspace.apply_patch": "patch"
+      }
     }
   },
   "provenance": [

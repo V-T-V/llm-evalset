@@ -37,7 +37,17 @@ export interface AgentProtocol {
   requestExtras?: Rec;
   /** 这个 agent 的单次请求默认超时（毫秒）——照真实客户端抄（旗舰 MODEL_TURN_TIMEOUT_MS = 120 秒）；命令行 --timeout 优先 */
   timeoutMs?: number;
+  /** 工具对文件状态的作用（V1.23）：工具名 → read / list / write / patch / delete / move / shell / none，显式登记；
+   *  没登记的一律当 none（不动文件状态）。此前世界按入参形态猜（只有 path 就当读取），delete_file(path) 被当成读。
+   *  登记要与工具的参数对得上（带 path / content / patch 的工具必须登记；write 的工具得有 content，patch 的得有 patch）——schema 核 */
+  fileOps?: Record<string, FileOp>;
 }
+
+/** 工具对文件状态的作用（V1.23）：read 整份读 / list 列目录 / write 整份写 / patch 补丁 / delete 删 / move 移动 / shell 可能改任何文件的命令 / none 不碰文件 */
+export type FileOp = 'read' | 'list' | 'write' | 'patch' | 'delete' | 'move' | 'shell' | 'none';
+/** 一次改动文件的调用实际做成了什么（V1.23）：applied = 世界改了状态；failed = 没改成（没编排 / 编排回失败 / 补丁打不上）；
+ *  unverified = 编排说成功、世界算不出（这个路径没有整份内容可比对） */
+export type OpOutcome = 'applied' | 'failed' | 'unverified';
 
 /** 源头锚点：从含 start 的那一行到其后第一个含 end 的行。drift 据此发现"提示词在源头改了"。 */
 export interface ProvenanceAnchor {
@@ -165,7 +175,8 @@ export interface CaseDef {
   tags?: string[];
   /** 哪个版本引入（如 "1.3"） */
   introducedIn?: string;
-  task?: { messages?: CaseMessage[]; world?: WorldSpec };
+  task?: { messages?: CaseMessage[]; world?: WorldSpec; /** 用例声明的文件初始内容（V1.23）：相对路径 → 整份内容。声明了的文件由世界按真实状态回答读取
+   *  （整份 / 行段 / 查找词），写入、补丁、删除都真算——读回不再是编排写死的 */ files?: Record<string, string> };
   vars?: Record<string, string | number>;
   maxTurns?: number;
   /** 这条用例故意让模型调的工具名——不在 agent 的工具清单里（V1.8-12 协议用例：未声明工具的重试 / 回馈）。
@@ -270,6 +281,13 @@ export interface ExecutedCall {
   readAfterWrite?: boolean;
   /** 补丁按旗舰的算法打不上：模型收到的是旗舰同款的失败原因（E_PATCH_INVALID），不是编排写死的「成功」（程序版本 1.14） */
   patchRejected?: boolean;
+  /** 这次调用的工具对文件状态的作用（V1.23，档案 fileOps 登记）：只有 read / list / write / patch / delete / move / shell 会带 */
+  op?: FileOp;
+  /** 改动文件的调用实际做成了什么（V1.23）：applied / failed / unverified——没改动文件的调用不带 */
+  opOutcome?: OpOutcome;
+  /** 这次读回答的是世界里的真实状态（V1.23）：声明了初始内容的文件、整份读到过的原文、写入 / 打过补丁之后的内容；
+   *  编排按调用历史写死的 after 规则、普通编排规则回答的读不带这一项——那种读回证明不了文件真的变了 */
+  stateDriven?: boolean;
 }
 
 export interface TurnRecord {

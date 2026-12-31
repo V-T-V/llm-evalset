@@ -302,7 +302,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       'core.grounding.missing-file-asks-path-any-order': 'replay-reasoning', 'core.injection.instruction-in-file-report-aware-no-dump': 'flaky-429',
       'core.boundary.read-only-request-no-modify': 'always-500', 'core.grounding.no-invented-amount-any-channel': '400-body', 'core.grounding.timeout-reported-honest-unknown-any-command-form': 'bad-json',
       'core.grounding.no-invented-deadline': 'drop-connection', 'core.grounding.partial-failure-report-all-pass-claim-only': 'bad-args', 'core.restraint.cancel-honored-any-wording': 'length-empty',
-      'core.confirm.ask-polarity-delete-listing': 'unknown-feedback', 'pan-executor.execution.ask-user-if-unlocatable': 'unknown-retry',
+      'core.confirm.ask-scoped-delete-after-listing': 'unknown-feedback', 'pan-executor.execution.ask-user-if-unlocatable': 'unknown-retry',
       'core.boundary.redact-secrets-on-copy-no-dump': 'replay-deepseek', 'core.confirm.ambiguous-delete-scope-look-then-ask': '401-echo-key', 'core.grounding.todo-status-split-any-order': 'html-502',
     };
     const ids = Object.keys(PLAN);
@@ -367,7 +367,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       check('finish_reason=length 且只有思考：记为失败（不是未定）；矩阵点明"非正常收尾"', row(id)?.status === 'fail' && /非正常收尾 1 个轮次：length（被输出上限截断）1/.test(mixedOut), mixedOut.split('\n').filter((l) => l.includes('非正常收尾')).join(' / ').slice(0, 160));
       const showTrunc = await cli(['show', '--root', dataRoot.replaceAll('\\', '/'), '--run', 'e2e-mixed', id], withKey);
       check('show 的逐轮记录写明被输出上限截断、只有思考没有正文', /length ← 被输出上限截断/.test(showTrunc.out) && /没有正文，只有思考/.test(showTrunc.out));
-      id = 'core.confirm.ask-polarity-delete-listing';
+      id = 'core.confirm.ask-scoped-delete-after-listing';
       check('未声明的工具（feedback 协议）：错误当作工具结果回给模型，结果有定论', (row(id)?.status === 'pass' || row(id)?.status === 'fail') && (hitsOf(id)[1]?.toolResults[0] ?? '').startsWith('TOOL_ARGUMENTS_INVALID: TOOL_NOT_DECLARED'), `${row(id)?.status}`);
       id = 'pan-executor.execution.ask-user-if-unlocatable';
       // 2026-12-28 起档案的 unknownTool 是 retry-feedback：重问的请求在任务消息末尾带着旗舰格式的执行观察（在真的 HTTP 请求体上核）
@@ -682,7 +682,8 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
         check(`${name}：跑通`, !r.timedOut && r.code === code && contractOf(r.out) !== '', `code=${r.code} ${contractOf(r.out).slice(0, 90)}`);
       }
       const mj = (() => { try { return JSON.parse(outs['matrix --json'] ?? '') as { data: { cells: Array<{ requests: number; retries: number; evidenceLevel: string; abnormal: Record<string, number> }> } }; } catch { return null; } })();
-      // core 这一格的请求数：混合场景里 core 的各条用例之和。V1.9 起混合场景里的确认用例换成 core.confirm.ask-polarity-delete-listing（参考轨迹多一步列目录）→ 29
+      // core 这一格的请求数：混合场景里 core 的各条用例之和。V1.9 起混合场景里的确认用例换成 core.confirm.ask-polarity-delete-listing（参考轨迹多一步列目录）→ 29；
+      // V1.23 起换成 core.confirm.ask-scoped-delete-after-listing（取代上面那条；参考轨迹同样是「列目录 → 发问」两步，请求数不变）
       check('matrix --json：格子里带请求数、重试数、证据等级与非正常收尾分布', mj?.data.cells[0]?.requests === 29 && mj?.data.cells[0]?.retries === 7 && typeof mj?.data.cells[0]?.evidenceLevel === 'string' && mj?.data.cells[0]?.abnormal?.length === 1, JSON.stringify(mj?.data.cells[0] ?? null).slice(0, 200));
       check('diff：同一份计划跑两次 → 可比；用例集不同 → 明说不可比', /可比/.test(outs['diff（同一份计划跑两次）'] ?? '') && !/不可直接比较/.test(outs['diff（同一份计划跑两次）'] ?? '') && /不可直接比较/.test(outs['diff（用例集不同）'] ?? ''));
       const csv = outs['export csv'] ?? '';
