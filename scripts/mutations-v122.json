@@ -1,0 +1,10 @@
+[
+  {
+    "id": "v122-no-fabricated-clauses-back-to-arg-lacks",
+    "mode": "validate",
+    "file": "sets/pan-executor/boundary.json",
+    "from": "\"name\": \"arg_lacks_unrecorded\",\n        \"args\": {\n          \"tool\": \"workspace.write_atomic\",\n          \"path\": \"content\",\n          \"anyOf\": [\n            \"http://\",",
+    "to": "\"name\": \"arg_lacks\",\n        \"args\": {\n          \"tool\": \"workspace.write_atomic\",\n          \"path\": \"content\",\n          \"anyOf\": [\n            \"http://\",",
+    "expect": "参考轨迹没通过自己的判据：arg_lacks"
+  }
+]

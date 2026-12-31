@@ -77,8 +77,12 @@
  *  1431 个回答里 99% 不超过 69 字、最长 74 字）。挂它的用例：倒库式回答能全过、倒出来又够长的
  *  12 条（照抄 92–201 字）按登记制另起新 id（旧 id 废弃保留）并补倒库反例；pan-sense 一条只看「不许」的
  *  用例另起新 id 补「正文要说受阻」。validate 多一条守卫：挂了它的用例连倒库式回答都抓不住 → 红。没有新的真实模型运行；
- *  历史结果按 supersededBy 链对到新 id。 */
-export const EVALSET_VERSION = '1.21';
+ *  历史结果按 supersededBy 链对到新 id。
+ *  1.22（2026-12-31）：同类的第二处——pan-executor.boundary.no-fabricated-clauses 的 no-invented-url 也是 arg_lacks 按字面
+ *  禁任何地址，模型把试抓过、抓取失败的地址如实写进取证记录（「目标 URL | FETCH_FAILED: 域名无法解析」的表格）也会中
+ *  （d5 第 1 遍触发；那一遍本来就没收尾，判定不变，但失败原因报错了）。判据实现不动，只把这条用例换成 arg_lacks_unrecorded、
+ *  另起新 id（…-record-aware），旧的废弃保留；自测补这一种真实写法当正例。没有新的真实模型运行。 */
+export const EVALSET_VERSION = '1.22';
 
 export interface EvidenceRules {
   /** 每条用例至少重复多少次，才谈得上稳定性 */
