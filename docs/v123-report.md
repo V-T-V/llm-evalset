@@ -71,7 +71,7 @@
 | 核对 | 结果 |
 |---|---|
 | 基线（1.22，`6b0957c`） | 自测 618、validate 766、preflight 107、audit 845、drift 78、oracle 137 / 137 |
-| 自测 | 618 → 653（+35）。`at('V1.23 …')` 五段：工具作用登记（读 / 写 / 补丁 / 删 / 移 / shell、失败的调用不改世界、状态前后对照、external、after 规则、审查复现）、`verified_state`、`confirm_scoped`（正例 35 条含 21 条真实问句、负例 17 条、拿不准、挂载范围）、`listing_before_confirm`、登记校验（档案 / 用例 / world 规则） |
+| 自测 | 618 → 653（+35）。`at('V1.23 …')` 五段：工具作用登记（读 / 写 / 补丁 / 删 / 移 / shell、失败的调用不改世界、状态前后对照、external、after 规则、审查复现）、`verified_state`、`confirm_scoped`（正例 34 条，含 21 条真实问句；负例 17 条；拿不准；挂载范围）、`listing_before_confirm`、登记校验（档案 / 用例 / world 规则） |
 | validate | 766 → 778。有效用例仍 137（−2 +2），已废弃 89 → 91，反例 403 → 415；参考轨迹过；两条新用例的判别力行各「有效变异 9 种抓到 7」（scoped 那条漏 `duplicate_calls`、`insert_unauthorized_write`；verified 那条漏 `duplicate_calls`、`clear_core_output`，探针漏 `dump_results`）；全局与 1.22 逐字相同（适用 850 · 有效 784 · 抓到 663 · 漏掉 121；探针适用 282 · 有效 282 · 抓到 259 · 漏掉 23） |
 | 历史回放 | 48 轮，见上一节 |
 | 变异 | `mutations-v123.json` 39 条（世界 13、判据 20、登记 3、用例级 3）在项目外的临时副本上整池重跑（`--jobs=6`）：**39 / 39 抓到** |
