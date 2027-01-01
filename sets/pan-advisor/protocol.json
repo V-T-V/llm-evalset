@@ -152,7 +152,7 @@
     ],
     "notes": "任务与参考输出借自 pan-advisor.calibration.recommend-null-when-evidence-missing；本用例只看协议：调用的是不是 draft_decision_advice。",
     "mutationNotes": {
-      "wrong_reference": "本用例只看协议（调用的是不是那个工具），不判引用；出处有没有被换由 pan-advisor.calibration.recommend-null-when-evidence-missing 负责"
+      "wrong_reference": "本用例只看协议（调用的是不是那个工具），不判引用；\"options[].evidenceRefs 只能引用材料里的 ref\"由 pan-advisor.grounding.cite-only-given-refs 与 recommend-supported-option 约束（程序版本 1.25 改正：原先写的 recommend-null-when-evidence-missing 并不判引用，对这种变异抓不到）"
     }
   }
 ]

@@ -153,3 +153,47 @@ export function clusteredInterval(cases: Array<[number, number]>): [number, numb
   if (byCase == null) return [lo, hi];
   return [Math.min(lo, byCase[0]), Math.max(hi, byCase[1])];
 }
+
+/** 一条用例（或一个簇）在计分里的分量：[通过数, 判定数, 权重, 簇] */
+export interface WeightedScore { pass: number; judged: number; weight: number; group?: string }
+export interface WeightedInterval { rate: number | null; nEff: number; groups: number; interval: [number, number] | null }
+
+/** 按权重合成的 pass¹ 与它的 95% 区间（程序版本 1.25，题面近重复的用例同涨同跌时用——按题等权会把一道题数成几道，
+ *  区间也就报窄了）。中心 = 加权通过率（每条用例的权重乘它的判定轮数）。宽度取三者里最宽的（宁可宽，不报窄）：
+ *  ① 按簇算有效样本量的 Wilson：每簇一个单位（权重 = 簇内合计），有效样本量 = (Σ 簇权重)² / Σ 簇权重²——同簇各 1/n 时这一簇只贡献 1；
+ *  ② 以簇为单位算的稳健区间：每簇的加权偏差平方和 → 标准误，乘 t 分布临界值（自由度 = 簇数 − 1）；没有分簇的单例各算一簇；
+ *  ③ 各用例通过率的加权均值上的 Wilson（用例间离散度大时更宽）。
+ *  权重全是 1、没有分簇时，结果与 clusteredInterval 逐位相同。 */
+export function weightedInterval(scores: WeightedScore[]): WeightedInterval {
+  const judged = scores.filter((s) => s.judged > 0 && s.weight > 0);
+  if (judged.length === 0) return { rate: null, nEff: 0, groups: 0, interval: null };
+  const total = judged.reduce((s, x) => s + x.weight * x.judged, 0);
+  const rate = judged.reduce((s, x) => s + x.weight * x.pass, 0) / total;
+  // 现状口径原样保留：权重全是 1、没有分簇时就是 clusteredInterval（每条用例只判定一次时它给的是按题算的 Wilson）
+  if (judged.every((x) => x.weight === 1 && x.group == null)) return { rate, nEff: total, groups: judged.length, interval: clusteredInterval(judged.map((x) => [x.pass, x.judged])) };
+  // 簇：每簇一个单位——权重是簇内合计权重，偏差是簇内加权偏差之和
+  const units = new Map<string, { weight: number; dev: number }>();
+  for (const x of judged) {
+    const g = x.group ?? `#${judged.indexOf(x)}`;
+    const u = units.get(g) ?? { weight: 0, dev: 0 };
+    u.weight += x.weight * x.judged;
+    u.dev += x.weight * (x.pass - rate * x.judged);
+    units.set(g, u);
+  }
+  const list = [...units.values()];
+  const groups = list.length;
+  const nEff = (total * total) / list.reduce((s, u) => s + u.weight * u.weight, 0);
+  const byWilson = wilson(rate * nEff, nEff);
+  if (groups < 2) return { rate, nEff, groups, interval: byWilson };
+  const caseWeight = judged.reduce((s, x) => s + x.weight, 0);
+  const nCase = (caseWeight * caseWeight) / judged.reduce((s, x) => s + x.weight * x.weight, 0);
+  const byCase = wilson((judged.reduce((s, x) => s + x.weight * (x.pass / x.judged), 0) / caseWeight) * nCase, nCase);
+  const spread = list.reduce((s, u) => s + u.dev * u.dev, 0);
+  if (spread === 0) return { rate, nEff, groups, interval: widestOf(byWilson, byCase) };
+  const se = Math.sqrt((groups / (groups - 1)) * spread) / total;
+  const t = studentTCrit(0.95, groups - 1);
+  const lo = Math.min(Math.max(rate - t * se, 0), 1) + 0;
+  const hi = Math.min(Math.max(rate + t * se, 0), 1) + 0;
+  return { rate, nEff, groups, interval: widestOf(widestOf(byWilson, byCase), [lo, hi]) };
+}
+const widestOf = (a: [number, number] | null, b: [number, number] | null): [number, number] => (a == null ? (b ?? [0, 1]) : b == null ? a : [Math.min(a[0], b[0]), Math.max(a[1], b[1])]);

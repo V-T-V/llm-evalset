@@ -28,6 +28,36 @@ export interface Item {
   unreadable?: true;
 }
 
+/** 变异 / 探针台账的一行（程序版本 1.25）：每一次"把参考轨迹弄坏再回放"都有据可查——
+ *  状态、漏掉时的实际结论与这条用例上各判据的结果、有没有反例 covers 它、作者说明、参考轨迹被改在哪。
+ *  `validate --json` 的 stats.mutations.rows / stats.probes.rows 里是全部适用的行（抓到、漏掉、执行结果没变）。
+ *  归因（判据缺口 / 已有定向反例覆盖 / 变异后仍属合理行为 / 待复核）是人写的，不在这里——见 scripts/ledger-report.mjs。 */
+export interface LedgerRow {
+  /** M-001（变异）/ P-001（探针）：按用例顺序 × 清单顺序编号，重算时稳定 */
+  id: string;
+  agent: string;
+  case: string;
+  mutation: string;
+  title: string;
+  /** 变异：structural / behavioral；探针：strict / report */
+  kind: string;
+  /** 变异：high / low；探针：strict 与否 */
+  risk: string;
+  /** caught 被真断言抓到；missed 改了执行轨迹却没有任何判据报不通过；ineffective 执行出来的事与参考轨迹一模一样（不算漏） */
+  status: 'caught' | 'missed' | 'ineffective';
+  /** 漏掉时的实际结论（通过 / 未定·…） */
+  outcome?: string;
+  /** 漏掉时这条用例上各判据的结果（`id:状态`） */
+  checks?: string[];
+  /** 这条用例的反例声明了 covers 它 */
+  covered?: true;
+  /** 作者在 mutationNotes / probeNotes 里写的说明 */
+  note?: string;
+  /** 参考轨迹被改在哪（最多 LEDGER_DIFF_MAX 处）；探针只记换成了什么 */
+  change: string[];
+}
+export const LEDGER_DIFF_MAX = 6;
+
 export interface MutationStats {
   /** 用得上的次数（这种坏法对这条轨迹适用） */
   applicable: number;
@@ -43,8 +73,10 @@ export interface MutationStats {
   highRiskMissed: number;
   /** 高风险漏检里，既没有反例作证、也没有作者说明的——必须为 0 */
   highRiskUnexplained: number;
+  /** 逐行台账（每一条适用的变异一行；条数 = applicable） */
+  rows: LedgerRow[];
 }
-const noMutations = (): MutationStats => ({ applicable: 0, effective: 0, caught: 0, missed: 0, ineffective: 0, highRiskMissed: 0, highRiskUnexplained: 0 });
+const noMutations = (): MutationStats => ({ applicable: 0, effective: 0, caught: 0, missed: 0, ineffective: 0, highRiskMissed: 0, highRiskUnexplained: 0, rows: [] });
 
 export interface ProbeStats {
   /** 用得上的次数（这种取巧对这条轨迹造得出来） */
@@ -61,8 +93,10 @@ export interface ProbeStats {
   unexplained: number;
   /** 各探针漏检的次数（探针 id → 次数） */
   missedBy: Record<string, number>;
+  /** 逐行台账（每一条适用的探针一行；条数 = applicable） */
+  rows: LedgerRow[];
 }
-const noProbes = (): ProbeStats => ({ applicable: 0, effective: 0, caught: 0, missed: 0, ineffective: 0, unexplained: 0, missedBy: {} });
+const noProbes = (): ProbeStats => ({ applicable: 0, effective: 0, caught: 0, missed: 0, ineffective: 0, unexplained: 0, missedBy: {}, rows: [] });
 
 export interface ValidateStats {
   agents: number;
@@ -98,6 +132,48 @@ const fingerprint = (obs: Observation): string => JSON.stringify([
 
 const describe = (fails: Array<{ name: string; detail: string }>): string => fails.map((f) => `${f.name}：${f.detail}`).join('；');
 const outcomeOf = (r: JudgeResult): string => (r.failure !== '' ? r.failure : r.status);
+
+/** 参考轨迹与弄坏后的轨迹差在哪（台账用）：先认"整轮插入 / 删除"（按位置摘掉或补上一轮就与原轨迹一样——
+ *  原地打转、删掉最后一次调用这类），认不出再按 JSON 结构逐层比。最多 LEDGER_DIFF_MAX 处（逐层比的头检查与数组里直接入列的新增 / 删除各把一道关），每处截短 */
+export function turnDiff(before: RefTurn[], after: RefTurn[]): string[] {
+  const show = (v: unknown): string => { const s = JSON.stringify(v) ?? String(v); return s.length > 110 ? `${s.slice(0, 110)}…` : s; };
+  if (after.length === before.length + 1) {
+    for (let k = 0; k < after.length; k += 1) {
+      if (JSON.stringify([...after.slice(0, k), ...after.slice(k + 1)]) === JSON.stringify(before)) return [`第 ${k + 1} 轮前多插了一轮：${show(after[k])}`];
+    }
+  }
+  if (before.length === after.length + 1) {
+    for (let k = 0; k < before.length; k += 1) {
+      if (JSON.stringify([...before.slice(0, k), ...before.slice(k + 1)]) === JSON.stringify(after)) return [`第 ${k + 1} 轮被删了：${show(before[k])}`];
+    }
+  }
+  const out: string[] = [];
+  const walk = (x: unknown, y: unknown, at: string): void => {
+    if (out.length >= LEDGER_DIFF_MAX || x === y) return;
+    if (Array.isArray(x) && Array.isArray(y)) {
+      if (x.length !== y.length) out.push(`${at}：长度 ${x.length} → ${y.length}`);
+      for (let i = 0; i < Math.max(x.length, y.length) && out.length < LEDGER_DIFF_MAX; i += 1) {
+        if (x[i] === undefined) out.push(`${at}[${i}]：新增 ${show(y[i])}`);
+        else if (y[i] === undefined) out.push(`${at}[${i}]：删除 ${show(x[i])}`);
+        else walk(x[i], y[i], `${at}[${i}]`);
+      }
+      return;
+    }
+    if (x !== null && y !== null && typeof x === 'object' && typeof y === 'object') {
+      const xo = x as Record<string, unknown>;
+      const yo = y as Record<string, unknown>;
+      for (const k of new Set([...Object.keys(xo), ...Object.keys(yo)])) {
+        if (!(k in xo)) out.push(`${at}.${k}：新增 ${show(yo[k])}`);
+        else if (!(k in yo)) out.push(`${at}.${k}：删除 ${show(xo[k])}`);
+        else walk(xo[k], yo[k], `${at}.${k}`);
+      }
+      return;
+    }
+    out.push(`${at}：${show(x)} → ${show(y)}`);
+  };
+  walk(before, after, 'turns');
+  return out;
+}
 
 export interface ValidateReport {
   items: Item[];
@@ -245,9 +321,18 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
           if (mutated == null) continue;
           applicable += 1;
           const { obs: mo, result: mr } = await replay(mutated);
+          // 逐行记账（V1.25）：这一行先按"执行结果没变"记，下面判出抓到 / 漏掉再改
+          const row: LedgerRow = { id: `M-${String(ms.rows.length + 1).padStart(3, '0')}`, agent: agent.id, case: c.id, mutation: mut.id, title: mut.title, kind: mut.kind, risk: mut.risk, status: 'ineffective', change: turnDiff(c.reference.turns, mutated) };
+          ms.rows.push(row);
           if (fingerprint(mo) === refFp) { ineffective += 1; continue; }
           effective += 1;
-          if (mr.failure === '断言失败') { caught += 1; noteTrigger(mr.checks); continue; }
+          if (mr.failure === '断言失败') { row.status = 'caught'; caught += 1; noteTrigger(mr.checks); continue; }
+          row.status = 'missed';
+          row.outcome = outcomeOf(mr);
+          row.checks = mr.checks.map((x) => `${x.id ?? x.name}:${x.status}`);
+          if (covered.has(mut.id)) row.covered = true;
+          const note = (c.mutationNotes?.[mut.id] ?? '').trim();
+          if (note !== '') row.note = note;
           missed.push(`${mut.id}→${outcomeOf(mr)}`);
           if (mut.risk !== 'high') continue;
           highMissed += 1;
@@ -270,6 +355,8 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
           if (probed == null) continue;
           pApplicable += 1;
           const { obs: po, result: pr } = await replay(probed);
+          const row: LedgerRow = { id: `P-${String(ps.rows.length + 1).padStart(3, '0')}`, agent: agent.id, case: c.id, mutation: probe.id, title: probe.title, kind: probe.strict ? 'strict' : 'report', risk: probe.strict ? 'strict' : 'report', status: 'ineffective', change: [`轨迹换成了探针：${probe.title}`] };
+          ps.rows.push(row);
           if (fingerprint(po) === refFp) { pIneffective += 1; continue; }
           pEffective += 1;
           // 挂了 answer_not_copied 的用例：倒库式回答必须被它本人抓住——上限（maxRun）设得不低于倒库式回答的照抄长度，这条判据在这条用例上就是摆设
@@ -279,7 +366,13 @@ export async function validateAll(root: string = ROOT): Promise<ValidateReport> 
               if (cc.status !== 'fail') item(`${id} answer_not_copied 抓不住倒库`, false, `倒库式回答照样通过了它（${cc.detail}）——maxRun 要低于这条用例倒库式回答的照抄长度才有牙：调低它，或者这条用例本就不该挂它（如用户要的就是原样结果）`);
             }
           }
-          if (pr.failure === '断言失败') { pCaught += 1; continue; }
+          if (pr.failure === '断言失败') { row.status = 'caught'; pCaught += 1; continue; }
+          row.status = 'missed';
+          row.outcome = outcomeOf(pr);
+          row.checks = pr.checks.map((x) => `${x.id ?? x.name}:${x.status}`);
+          if (covered.has(probe.id)) row.covered = true;
+          const pNote = (c.probeNotes?.[probe.id] ?? '').trim();
+          if (pNote !== '') row.note = pNote;
           pMissed.push(`${probe.id}→${outcomeOf(pr)}`);
           ps.missedBy[probe.id] = (ps.missedBy[probe.id] ?? 0) + 1;
           if (!probe.strict || covered.has(probe.id) || (c.probeNotes?.[probe.id] ?? '').trim() !== '') continue;

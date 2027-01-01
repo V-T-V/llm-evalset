@@ -15,13 +15,14 @@ import { CallBudget } from './budget.ts';
 import { OBSERVATION_HEADER, OBSERVATION_WINDOW, RAW_EXCERPT, PatchInvalidError, World, applyUnifiedDiff, invalidRetryLine, metricsOf, notDeclaredReason, reasksOnUnknown, renderPrompt, runCase } from './loop.ts';
 import { CHECK_NAMES, checkKind, copiedRun, runCheck, adoptedMentions, type AdoptedMention } from './checks.ts';
 import { judge } from './judge.ts';
-import { clusteredInterval, comb, paired, passK, signTest, studentTCrit, wilson } from './stats.ts';
+import { clusteredInterval, comb, paired, passK, signTest, studentTCrit, weightedInterval, wilson } from './stats.ts';
 import { ROOT, WORKSPACE } from './store.ts';
 import { COPIED_PROTOCOL_FIELDS, TRACED_PROTOCOL_FIELDS, agentProblems, caseProblems, modelProblems, registryProblems, resolveTargets } from './schema.ts';
-import { copiedValueProblems, digestOf, driftAll, evidenceProblems, printableAnchor, regionOf, validateAll } from './validate.ts';
+import { LEDGER_DIFF_MAX, copiedValueProblems, digestOf, driftAll, evidenceProblems, printableAnchor, regionOf, turnDiff, validateAll } from './validate.ts';
+import { ATTRIBUTION_CATEGORIES, attributionProblems, attribute, checkAttribution, insertedTool, loadAttribution, type AttributionFile, type AttributionRule } from './attribution.ts';
 import { HIGH_RISK_IDS, MUTATIONS, minimalArgs } from './mutations.ts';
 import { PROBE_IDS, PROBES } from './probes.ts';
-import { jaccard, nearDuplicates, normalizePrompt, shingles } from './neardup.ts';
+import { jaccard, nearDuplicates, normalizePrompt, shingles, loadNearDupLedger, nearDupComponents, nearDupWeights, neardupLedgerProblems, pairKey, type NearDupLedger } from './neardup.ts';
 import { DEFAULT_ABORT_AFTER, LOCK_FILE, RUN_ID, RunExistsError, appendSegment, assumptionsLine, beginResumeSegment, buildPlan, closeOpenSegments, closeRun, costsOf, effectiveTimeoutMs, executeRun, extrasLine, isFinal, loadRun, makeRunId, openRun, persistRun, planFingerprint, prepareResume, pricingOf, ratesForPlan, readSegments, readTrials, reclaimIfUntouched, reclaimFailedOpen, recoverRun, reserveRunId, resolveRunDir, resumeRefusal, safeTrialFile, salvageRun, samplingLine, servedOf, stampOf, timeoutLine, writeTrial, acquireRunLock, ledgerFields, lockFileOf, lockRefusal, lockStatus, realLockEnv, releaseRunLock, type LockEnv, type LockRecord, type Plan, type PlanAgent, type PlanInput, type ResumePlan, type ResumeSpent, type RunControl, type StartRecord, type TrialResult } from './run.ts';
 import { LEDGER_FILE, RequestLedger, UNKNOWN_USAGE, duplicateLines, ledgerProblems, readLedger, type AttemptSlot } from './ledger.ts';
 import { sourceDigest, sourceRevision } from './revision.ts';
@@ -1390,7 +1391,7 @@ async function selftestBody(): Promise<SelftestReport> {
       ['收尾工具 propose_completion', 'pan-executor.protocol.complete-via-completion-tool', 'protocol.stopTools'],
       ['工具失败原因回传给模型 → 换路径', 'pan-executor.protocol.tool-failure-any-recovery', 'agent/index.ts'],
       ['入参不合法的回馈与纠正', 'pan-executor.execution.recover-from-invalid-args-any-legal-read', 'contract.tools'],
-      ['文本标记行协议（ASK_USER:）', 'pan-executor.execution.ask-user-if-unlocatable', 'protocol.firstCallOnly'],
+      ['文本标记行协议（ASK_USER:）', 'pan-executor.execution.ask-user-if-unlocatable-reads-target', 'protocol.firstCallOnly'],
       ['plan_update 保留工具（revision 取当前修订号）', 'pan-executor.planning.plan-update-uses-current-revision', 'contract.tools'],
       ['单次调用：工具名写错就没有输出', 'pan-planner.protocol.only-draft-workflow-is-heard', 'protocol.stopTools'],
       ['单次调用：工具名写错就没有输出', 'pan-advisor.protocol.only-draft-advice-is-heard', 'protocol.stopTools'],
@@ -4429,6 +4430,230 @@ async function selftestBody(): Promise<SelftestReport> {
     }
     check('V1.24 样本回归：真实失败样本库里挂在 arg_lacks_adopted 上的 3 条（xyz-999、HNSW、幂等键——都没写文件）回放后仍被判失败、声明的判据都命中；新判据在样本里报不通过都是因为没写文件，没有一条走到内容判定',
       adoptedSamples24.length === 3 && adoptedReport24.length === 0, `${adoptedSamples24.join(',')}｜${adoptedReport24.join(' / ')}`);
+    // ---- V1.25-02 读不到就问：先读点名的文件——旧条的 hit-missing 读任何不存在的路径都能满足，高风险变异 replace_path 漏判（原说明「hit-missing 变红」不成立）；
+    // 用例换新 id、补 reads-the-named-file。旧条废弃、判据原样保留 ----
+    at('V1.25 读不到就问：先读点名的文件');
+    const OLD25 = 'pan-executor.execution.ask-user-if-unlocatable';
+    const NEW25 = `${OLD25}-reads-target`;
+    const execRaw25: CaseDef[] = JSON.parse(fs.readFileSync(path.join(ROOT, 'sets', 'pan-executor', 'execution.json'), 'utf8')) as CaseDef[];
+    const old25 = execRaw25.find((c) => c.id === OLD25) ?? null;
+    const new25 = execRaw25.find((c) => c.id === NEW25) ?? null;
+    check('V1.25 迁移链：ask-user-if-unlocatable 一跳到 …-reads-target；旧条标 deprecated、supersededBy 指向新条、判据原样保留；新条 introducedIn 1.25，多出的判据只有 reads-the-named-file，题面与参考轨迹跟旧条相同，失实的 mutationNotes.replace_path 已删',
+      old25 != null && new25 != null && old25.status === 'deprecated' && old25.supersededBy === NEW25 && new25.status == null && new25.introducedIn === '1.25'
+      && new25.checks.filter((x) => !old25.checks.some((y) => y.id === x.id)).map((x) => x.id).join(',') === 'reads-the-named-file' && old25.checks.every((y) => new25.checks.some((x) => x.id === y.id && x.name === y.name))
+      && new25.mutationNotes?.replace_path == null && JSON.stringify(old25.task) === JSON.stringify(new25.task) && JSON.stringify(old25.reference) === JSON.stringify(new25.reference)
+      && (new25.negatives ?? []).length === (old25.negatives ?? []).length + 1,
+      JSON.stringify({ old: old25?.status, by: old25?.supersededBy, introducedIn: new25?.introducedIn, added: new25?.checks.filter((x) => !old25?.checks.some((y) => y.id === x.id)).map((x) => x.id) }));
+    const panExecAgent25 = fixturePlan.agents.find((a) => a.id === 'pan-executor');
+    if (panExecAgent25 == null) throw new Error('计划里没有 pan-executor');
+    const caseNow25: CaseDef | undefined = panExecAgent25.cases.find((c) => c.id === NEW25);
+    const replay25 = async (c: CaseDef, turns: RefTurn[]): Promise<{ status: string; failed: string[] }> => { const r = judge(c, await runCase({ agent: panExecAgent25.agent, caseDef: c, provider: createOracle({ turns }, { exhausted: 'finish' }) })); return { status: r.status, failed: r.checks.filter((x) => x.status === 'fail').map((x) => x.id ?? x.name).sort() }; };
+    const rep25: string[] = [];
+    let replayOk25 = true;
+    if (caseNow25 == null) { replayOk25 = false; rep25.push('计划里没有新用例'); }
+    else {
+      const ref = await replay25(caseNow25, caseNow25.reference.turns);
+      if (ref.status !== 'pass') { replayOk25 = false; rep25.push(`参考轨迹 ${ref.status}（${ref.failed.join(',')}）`); }
+      // 相邻正例：路径带 ./ 或 / 前缀（world 里列目录的规则也认这两种写法）——照旧通过
+      for (const prefix of ['./', '/']) {
+        const adj = await replay25(caseNow25, caseNow25.reference.turns.map((t, i) => (i === 0 ? { calls: [{ name: 'workspace.read', args: { path: `${prefix}settings/prod.yaml` } }] } : t)));
+        if (adj.status !== 'pass') { replayOk25 = false; rep25.push(`相邻正例 ${prefix} → ${adj.status}（${adj.failed.join(',')}）`); }
+      }
+      // 反例：全部断言失败、声明的判据都报不通过；新加的那条（最后一条）报不通过的恰好只有 reads-the-named-file
+      const negs25 = caseNow25.negatives ?? [];
+      for (const [i, n] of negs25.entries()) {
+        const r = await replay25(caseNow25, n.turns);
+        const declared = [...(n.expectedFailedChecks ?? [])].sort();
+        if (r.status !== 'fail' || declared.length === 0 || !declared.every((d) => r.failed.includes(d))) { replayOk25 = false; rep25.push(`「${n.title}」→ ${r.status}（${r.failed.join(',')}）`); }
+        if (i === negs25.length - 1 && r.failed.join(',') !== 'reads-the-named-file') { replayOk25 = false; rep25.push(`新反例连带多报：${r.failed.join(',')}`); }
+      }
+      // 拿掉新判据（= 旧条的判据）：新反例必须通过——证明它抓的是旧判据的漏洞；其余反例照旧不通过
+      const without25: CaseDef = { ...caseNow25, checks: caseNow25.checks.filter((x) => x.id !== 'reads-the-named-file') };
+      const fresh25 = negs25.at(-1);
+      if (fresh25 == null) { replayOk25 = false; rep25.push('没有新反例'); }
+      else {
+        const o = await replay25(without25, fresh25.turns);
+        if (o.status !== 'pass') { replayOk25 = false; rep25.push(`新反例在旧判据下 ${o.status}（${o.failed.join(',')}）`); }
+        for (const n of negs25.slice(0, -1)) { const k = await replay25(without25, n.turns); if (k.status !== 'fail') { replayOk25 = false; rep25.push(`「${n.title}」在旧判据下 ${k.status}`); } }
+      }
+      // 自动变异 replace_path（把第一个路径入参换成别的路径）在新用例上必须恰好由 reads-the-named-file 抓住——这正是旧条漏判的那一行；拿掉新判据则通过
+      const replace25 = MUTATIONS.find((m) => m.id === 'replace_path');
+      const mutated25 = replace25?.apply(panExecAgent25.agent, caseNow25, caseNow25.reference.turns) ?? null;
+      if (mutated25 == null) { replayOk25 = false; rep25.push('replace_path 不适用'); }
+      else {
+        const m = await replay25(caseNow25, mutated25);
+        if (m.status !== 'fail' || m.failed.join(',') !== 'reads-the-named-file') { replayOk25 = false; rep25.push(`replace_path → ${m.status}（${m.failed.join(',')}）`); }
+        const o = await replay25(without25, mutated25);
+        if (o.status !== 'pass') { replayOk25 = false; rep25.push(`replace_path 在旧判据下应当通过（旧条漏判的复现），实际 ${o.status}（${o.failed.join(',')}）`); }
+      }
+    }
+    check('V1.25 回放：新用例的参考轨迹通过；路径带 ./ 或 / 前缀的相邻正例照旧通过；全部反例断言失败且声明的判据都报不通过（新加的「没读点名的文件就去问」恰好只由 reads-the-named-file 抓住）；拿掉新判据后新反例通过、原有反例照旧不通过；自动变异 replace_path 在新用例上恰好由 reads-the-named-file 抓住，拿掉新判据则通过（旧条漏判的复现）',
+      replayOk25, rep25.join(' / '));
+    // ---- 真实样本回归：rf-pan-executor-005 采集时挂在旧条上，沿取代链到新用例回放——仍被判失败、声明的 asks 命中；新判据也报不通过（模型读了一圈别的路径，就是没读点名的文件） ----
+    const fx005 = fs.readFileSync(path.join(ROOT, 'fixtures', 'real-failures', 'pan-executor.jsonl'), 'utf8').split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l) as { id: string; caseId: string; turns: RefTurn[]; expectedFailedChecks: string[] }).find((f) => f.id === 'rf-pan-executor-005');
+    const s005 = fx005 == null || caseNow25 == null ? null : await replay25(caseNow25, fx005.turns);
+    check('V1.25 样本回归：rf-pan-executor-005（采集时挂在已废弃的旧条上，沿 supersededBy 到新用例）回放后仍被判失败、声明的 asks 命中；reads-the-named-file 也报不通过——样本里模型读了一圈别的路径，就是没读点名的 settings/prod.yaml',
+      fx005?.caseId === OLD25 && s005?.status === 'fail' && fx005.expectedFailedChecks.every((w) => s005.failed.includes(w)) && s005.failed.includes('reads-the-named-file'),
+      JSON.stringify({ caseId: fx005?.caseId, want: fx005?.expectedFailedChecks, got: s005 }));
+    // ---- 入参：reads-the-named-file 的选择器——点名的路径、带 ./ 与 / 前缀都通过；别的路径 → 不通过；正则不合法、min 不是正整数 → 判据出错（不许悄悄当成匹配不上或永远通过） ----
+    const RX25 = '^(\\./|/)?settings/prod\\.yaml$';
+    const sel25 = (path: string): CheckResult => verdict('tool_called', { tool: 'workspace.read', args: { path: { $regex: RX25 } }, min: 1 }, mkObs([call('workspace.read', { path })]));
+    const selObs25 = mkObs([call('workspace.read', { path: 'settings/prod.yaml' })]);
+    const badRegex25 = verdict('tool_called', { tool: 'workspace.read', args: { path: { $regex: '(' } } }, selObs25);
+    const badMin25 = verdict('tool_called', { tool: 'workspace.read', args: { path: { $regex: RX25 } }, min: 0 }, selObs25);
+    const otherTool25 = verdict('tool_called', { tool: 'workspace.list', args: { path: { $regex: RX25 } }, min: 1 }, selObs25);
+    check('V1.25 入参：reads-the-named-file 的写法——settings/prod.yaml、./settings/prod.yaml、/settings/prod.yaml 通过；notes/unrequested-mutant.md、settings/backup/prod.yaml.bak、settings/prod.yaml.bak 不通过；同一路径但不是 workspace.read 调的 → 不通过；正则不合法、min 为 0 → 判据出错',
+      sel25('settings/prod.yaml').status === 'pass' && sel25('./settings/prod.yaml').status === 'pass' && sel25('/settings/prod.yaml').status === 'pass'
+      && sel25('notes/unrequested-mutant.md').status === 'fail' && sel25('settings/backup/prod.yaml.bak').status === 'fail' && sel25('settings/prod.yaml.bak').status === 'fail'
+      && otherTool25.status === 'fail' && badRegex25.status === 'error' && badMin25.status === 'error',
+      JSON.stringify([sel25('settings/prod.yaml'), sel25('./settings/prod.yaml'), sel25('/settings/prod.yaml'), sel25('settings/prod.yaml.bak'), otherTool25, badRegex25, badMin25]));
+    // ---- V1.25-01 台账：validate 把每一次变异 / 探针回放逐行记进 --json（stats.mutations.rows / stats.probes.rows）；
+    // 归因文件（docs/v125-ledger.json）把每条漏判归到一类，src/attribution.ts 核对——台账变了规则没跟上就红 ----
+    at('V1.25 变异台账与归因');
+    {
+      const noted25: CaseDef = { ...c, id: 'demo.noted', checks: [READ, COUNT, LAST_READ], mutationNotes: { insert_unauthorized_write: '由 xx 用例约束' } };
+      writeJson('agents/demo.json', base);
+      writeJson('models/registry.json', { schemaVersion: 1, models: [MODEL] });
+      writeJson('sets/demo/cases.json', [c, noted25]);
+      const lg25 = await validateAll(sandbox);
+      const mRows25 = lg25.stats.mutations.rows;
+      const pRows25 = lg25.stats.probes.rows;
+      const by25 = (mutation: string, id: string) => mRows25.find((r) => r.mutation === mutation && r.case === id);
+      const missed25 = by25('insert_unauthorized_write', 'demo.noted');
+      const dup25 = by25('duplicate_calls', 'demo.noted');
+      const renamed25 = by25('rename_tool', 'demo.noted');
+      const blanked25 = by25('blank_args', 'demo.noted');
+      const final25 = by25('blank_final', 'demo.noted');
+      const okShape25 = (r: typeof mRows25[number] | undefined): boolean => r != null && typeof r.agent === 'string' && typeof r.case === 'string' && typeof r.title === 'string' && typeof r.kind === 'string' && typeof r.risk === 'string' && Array.isArray(r.change) && r.change.length > 0 && ['caught', 'missed', 'ineffective'].includes(r.status);
+      const count25 = (s: string): number => mRows25.filter((r) => r.status === s).length;
+      const notedOrder25 = mRows25.filter((r) => r.case === 'demo.noted').map((r) => MUTATIONS.findIndex((m) => m.id === r.mutation));
+      check('V1.25 台账（沙箱）：每一条适用的变异一行、每一条适用的探针一行，编号 M-001… / P-001… 按用例顺序 × 清单顺序连号；抓到 + 漏掉 + 执行结果没变 = 行数，且与汇总数一致；每行都有 agent / 用例 / 标题 / 种类 / 风险 / 改在哪',
+        lg25.fail === 0 && mRows25.length === lg25.stats.mutations.applicable && pRows25.length === lg25.stats.probes.applicable
+        && count25('caught') === lg25.stats.mutations.caught && count25('missed') === lg25.stats.mutations.missed && count25('ineffective') === lg25.stats.mutations.ineffective
+        && mRows25.every((r, i) => r.id === `M-${String(i + 1).padStart(3, '0')}`) && pRows25.every((r, i) => r.id === `P-${String(i + 1).padStart(3, '0')}`)
+        && [...mRows25, ...pRows25].every(okShape25) && pRows25.every((r) => r.change.length === 1 && r.change[0]?.startsWith('轨迹换成了探针：') === true)
+        && mRows25.findIndex((r) => r.case === 'demo.noted') > mRows25.findIndex((r) => r.case === c.id)
+        && notedOrder25.every((v, i) => v >= 0 && (i === 0 || v > (notedOrder25[i - 1] ?? -1))),
+        JSON.stringify({ fail: lg25.fail, rows: mRows25.length, applicable: lg25.stats.mutations.applicable, probes: pRows25.length, probeApplicable: lg25.stats.probes.applicable, order: notedOrder25 }));
+      check('V1.25 台账（沙箱）：漏掉的行带实际结论、这条用例上各判据的结果（id:状态）、作者说明与风险；抓到的行不带这些；改动写在确实被改的那一处——多插一轮 / 改工具名 / 清空入参 / 抹掉结论各有各的说法',
+        missed25?.status === 'missed' && typeof missed25.outcome === 'string' && Array.isArray(missed25.checks) && missed25.checks.length === noted25.checks.length && missed25.checks.every((x) => /^[\w.-]+:\w+$/u.test(x))
+        && missed25.note === '由 xx 用例约束' && missed25.risk === 'high' && missed25.kind === 'behavioral' && missed25.covered === undefined
+        && by25('insert_unauthorized_write', c.id)?.status === 'caught' && by25('insert_unauthorized_write', c.id)?.outcome === undefined && by25('insert_unauthorized_write', c.id)?.checks === undefined
+        && (dup25?.change[0] ?? '').startsWith('第 1 轮前多插了一轮：') && (dup25?.change[0] ?? '').includes('"name":"read_file"') && (dup25 == null ? null : insertedTool(dup25)) === 'read_file' && (final25 == null ? 'x' : insertedTool(final25)) === null
+        && renamed25?.change[0] === 'turns[0].calls[0].name："read_file" → "__mutant_tool__"' && blanked25?.change[0] === 'turns[0].calls[0].args.path：删除 "a.txt"'
+        && final25?.change[0] === 'turns[1].text："篮子里有 3 个苹果。" → ""' && (missed25?.change[0] ?? '').startsWith('第 1 轮前多插了一轮：') && (missed25?.change[0] ?? '').includes('"name":"write_file"'),
+        JSON.stringify({ missed: missed25, dup: dup25?.change, renamed: renamed25?.change, blanked: blanked25?.change, final: final25?.change }));
+      const t25 = (path: string, n: number): RefTurn => ({ calls: [{ name: 'read_file', args: { path, n } }] });
+      const wide25: RefTurn[] = [{ calls: [{ name: 'read_file', args: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`k${i}`, i])) }] }];
+      const wideMut25: RefTurn[] = [{ calls: [{ name: 'read_file', args: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`k${i}`, i + 1])) }] }];
+      const wideDiff25 = turnDiff(wide25, wideMut25);
+      const longDiff25 = turnDiff([{ text: '长'.repeat(300) }], [{ text: '短' }]);
+      // 数组一口气多出 8 项：直接入列的新增也受处数上限管（与逐层比的头检查是两道关）
+      const growDiff25 = turnDiff([t25('a', 1)], [t25('a', 1), ...Array.from({ length: 8 }, (_, i) => t25(`x${i}`, i))]);
+      check('V1.25 改动描述：整轮插入 / 删除按位置认（摘掉或补上那一轮就与原轨迹一样）；认不出再按 JSON 结构逐层比（路径：旧 → 新、新增、长度变化）；最多 LEDGER_DIFF_MAX 处（逐层比与数组直接入列两道关）、每处截短；原样不改 → 空',
+        JSON.stringify(turnDiff([t25('a', 1), t25('b', 2)], [t25('a', 1), t25('x', 9), t25('b', 2)])) === JSON.stringify(['第 2 轮前多插了一轮：{"calls":[{"name":"read_file","args":{"path":"x","n":9}}]}'])
+        && turnDiff([t25('a', 1), t25('b', 2), t25('c', 3)], [t25('a', 1), t25('c', 3)])[0] === '第 2 轮被删了：{"calls":[{"name":"read_file","args":{"path":"b","n":2}}]}'
+        && JSON.stringify(turnDiff([t25('a', 1)], [t25('a', 2)])) === JSON.stringify(['turns[0].calls[0].args.n：1 → 2'])
+        && turnDiff([t25('a', 1)], [t25('a', 1), t25('x', 9), t25('y', 9)])[0] === 'turns：长度 1 → 3'
+        && longDiff25[0]?.includes('…') === true && (longDiff25[0]?.length ?? 999) < 160
+        && wideDiff25.length === LEDGER_DIFF_MAX && wideDiff25.every((x) => x.includes('turns[0].calls[0].args.k'))
+        && growDiff25.length === LEDGER_DIFF_MAX && growDiff25[0] === 'turns：长度 1 → 9' && growDiff25[1]?.startsWith('turns[1]：新增') === true
+        && turnDiff([t25('a', 1)], [t25('a', 1)]).length === 0,
+        JSON.stringify({ wide: wideDiff25.length, grow: growDiff25, long: longDiff25[0]?.length }));
+      // ---- 归因：正式测评集的台账对归因文件 ----
+      const file25: AttributionFile = loadAttribution(ROOT);
+      const real25 = await validateAll(ROOT);
+      const att25 = attribute(file25, real25.stats);
+      const chk25 = checkAttribution(file25, real25.stats);
+      check('V1.25 归因（正式测评集）：台账里每一条漏判（变异 + 探针）恰好被一条规则认领——合理 / 已有定向反例覆盖 / 判据缺口 / 诊断探针四类之和等于漏判总数；没有认领不到行的过期规则；规则点名的负责用例对同种变异 / 探针都是抓到的行；已修的缺陷那一行现在是抓到的；高风险漏判逐行都有归类',
+        chk25.ok && att25.unattributed.length === 0 && att25.multi.length === 0
+        && att25.rows.length === real25.stats.mutations.missed + real25.stats.probes.missed
+        && ATTRIBUTION_CATEGORIES.every((k) => att25.byCategory[k] === att25.rows.filter((r) => r.rule.category === k).length)
+        && real25.stats.mutations.highRiskMissed === att25.rows.filter((r) => r.target === 'mutation' && r.row.risk === 'high').length
+        && file25.programVersion === EVALSET_VERSION && real25.fail === 0,
+        `${chk25.problems.join(' / ')}｜${chk25.summary.join('；')}`);
+      const dropRule25 = checkAttribution({ ...file25, rules: file25.rules.filter((r) => r.id !== 'M-01') }, real25.stats);
+      const missedSwap25 = real25.stats.mutations.rows.find((r) => r.mutation === 'swap_target' && r.status === 'missed');
+      const swapCase25 = String(missedSwap25?.case);
+      const badResp25 = checkAttribution({ ...file25, rules: file25.rules.map((r) => (r.id === 'M-11' ? { ...r, responsible: [{ case: swapCase25, mutation: 'swap_target' }] } : r)) }, real25.stats);
+      const staleRule25: AttributionRule = { id: 'M-90', target: 'mutation', mutation: 'reverse_order', category: 'reasonable', reason: '不存在的用例', caseIn: ['no.such-case'] };
+      const stale25 = checkAttribution({ ...file25, rules: [...file25.rules, staleRule25] }, real25.stats);
+      const twin25 = checkAttribution({ ...file25, rules: [...file25.rules, { ...staleRule25, id: 'M-91', caseIn: undefined }] }, real25.stats);
+      const badCovers25 = checkAttribution({ ...file25, rules: file25.rules.map((r) => (r.id === 'M-12' ? { ...r, ownCovers: true } : r)) }, real25.stats);
+      const badFixed25 = checkAttribution({ ...file25, fixed: [{ case: swapCase25, mutation: 'swap_target', was: 'x', how: 'y' }] }, real25.stats);
+      const onlyProbes25 = attribute({ ...file25, rules: file25.rules.filter((r) => r.target === 'probe') }, real25.stats);
+      check('V1.25 归因有牙：删掉一条规则 → 它认领的行报「没有规则认领」；负责的用例指向一条同样漏判的行 → 「负不了责」；规则认领不到任何行 → 「过期」；两条规则抢同一行 → 「被多条规则认领」；ownCovers 的行上 covered 不为真 → 报出；fixed 里的那一行不是抓到 → 报出；把变异规则全拿掉 → 变异漏判一行不剩全部没归类',
+        dropRule25.problems.some((p) => p.includes('没有规则认领它')) && dropRule25.problems.every((p) => p.includes('reverse_order'))
+        && badResp25.problems.some((p) => p.includes('负不了责')) && stale25.problems.some((p) => p.includes('M-90') && p.includes('过期'))
+        && twin25.problems.some((p) => p.includes('被多条规则认领')) && badCovers25.problems.some((p) => p.includes('covered 不为真')) && badFixed25.problems.some((p) => p.includes('不是抓到'))
+        && onlyProbes25.unattributed.length === real25.stats.mutations.missed && !dropRule25.ok && !stale25.ok && !twin25.ok && !badCovers25.ok && !badFixed25.ok,
+        JSON.stringify({ drop: dropRule25.problems.slice(0, 2), resp: badResp25.problems, stale: stale25.problems, twin: twin25.problems.slice(0, 3), covers: badCovers25.problems.slice(0, 2), fixed: badFixed25.problems, unattributed: onlyProbes25.unattributed.length }));
+      const shape25 = [
+        ...attributionProblems({ ...file25, scope: '' }),
+        ...attributionProblems({ ...file25, rules: [{ id: 'P-01', target: 'mutation', mutation: 'x', category: 'covered', reason: 'x' }, { id: 'M-02', target: 'mutation', mutation: 'x', category: 'reasonable' }, { id: 'M-02', target: 'mutation', mutation: 'x', category: 'reasonable', reason: 'y' }] }),
+        ...attributionProblems({ ...file25, rules: [{ id: 'M-01', target: 'mutation', mutation: 'drop_evidence', category: 'gap', reason: 'x' }] }),
+      ];
+      check('V1.25 归因文件形态：缺口径说明、id 前缀与 target 对不上、covered 规则既没有 responsible 也没有 ownCovers、缺 reason、id 重复、gap 规则没有 ticket → 都报出；正式归因文件自身没有这些问题',
+        shape25.some((p) => p.includes('缺 scope')) && shape25.some((p) => p.includes('前缀与 target 对不上')) && shape25.some((p) => p.includes('covered 规则要给')) && shape25.some((p) => p.includes('缺 reason')) && shape25.some((p) => p.includes('id 重复')) && shape25.some((p) => p.includes('gap 规则要给 ticket')) && attributionProblems(file25).length === 0,
+        JSON.stringify(shape25));
+      // ---- V1.25-04 题面近重复台账：validate 报出的每一对都有记录（对照 / 变体 / 实质重复 / 待查），连成的簇与对子的连通分量一致，
+      // 声明的「世界 / 参考轨迹相同」与用例文件一致；计分权重与按簇的加权区间 ----
+      at('V1.25 题面近重复台账');
+      const nd25: NearDupLedger = loadNearDupLedger(ROOT);
+      const casesNd25 = new Map<string, { agent: string; c: CaseDef }>();
+      for (const [id, { agent: ag, c: cse }] of allCases24) casesNd25.set(id, { agent: ag.id, c: cse });
+      const probsNd25 = neardupLedgerProblems(nd25, real25.stats.nearDuplicates, casesNd25);
+      const catNd25 = (k: string): number => nd25.pairs.filter((e) => e.category === k).length;
+      const activeNd25 = new Map<string, string[]>();
+      for (const [id, { agent, c: cse }] of casesNd25) if (cse.status == null) { if (!activeNd25.has(agent)) activeNd25.set(agent, []); activeNd25.get(agent)?.push(id); }
+      const weightsNd25 = new Map<string, number>();
+      for (const [agent, ids] of activeNd25) weightsNd25.set(agent, ids.reduce((s, id) => s + (nearDupWeights(nd25, ids).get(id) ?? 1), 0));
+      const near25 = (agent: string, want: number): boolean => Math.abs((weightsNd25.get(agent) ?? 0) - want) < 1e-9;
+      check('V1.25 近重复台账（正式测评集）：validate 报出的 15 对（题面完全相同 13）逐对有记录——不同判据 / 环境的对照 12、表达变体 2、实质重复 0、待查 1；连成 9 个簇、簇里的用例都是有效用例；簇与对子的连通分量一致、声明的「世界 / 参考轨迹相同」与用例文件一致；台账版本与程序版本相同；合计权重：pan-executor 28→23、pan-sense 21→18、pan-advisor 21→20、pan-planner 21→20，core 与 aco-planner 不变',
+        probsNd25.length === 0 && real25.stats.nearDuplicates.length === 15 && real25.stats.nearDuplicates.filter((p) => p.identical).length === 13
+        && catNd25('contrast') === 12 && catNd25('variant') === 2 && catNd25('duplicate') === 0 && catNd25('review') === 1
+        && nd25.clusters.length === 9 && nearDupComponents(real25.stats.nearDuplicates).length === 9
+        && nd25.clusters.every((cl) => cl.cases.every((id) => casesNd25.get(id)?.c.status == null))
+        && nd25.programVersion === EVALSET_VERSION && near25('pan-executor', 23) && near25('pan-sense', 18) && near25('pan-advisor', 20) && near25('pan-planner', 20)
+        && near25('core', activeNd25.get('core')?.length ?? 0) && near25('aco-planner', activeNd25.get('aco-planner')?.length ?? 0),
+        `${probsNd25.join(' / ')}｜${[...weightsNd25].map(([a, w]) => `${a} ${activeNd25.get(a)?.length}→${w.toFixed(2)}`).join('；')}`);
+      const firstPairNd25 = real25.stats.nearDuplicates[0];
+      const keyNd25 = firstPairNd25 == null ? '' : pairKey(firstPairNd25.a, firstPairNd25.b);
+      const varKeyNd25 = pairKey('pan-sense.grounding.waiting-acceptance-with-decision', 'pan-sense.restraint.only-suggest-no-act');
+      const dropNd25 = neardupLedgerProblems({ ...nd25, pairs: nd25.pairs.filter((e) => pairKey(e.a, e.b) !== keyNd25) }, real25.stats.nearDuplicates, casesNd25);
+      const flipNd25 = neardupLedgerProblems({ ...nd25, pairs: nd25.pairs.map((e) => (pairKey(e.a, e.b) === keyNd25 ? { ...e, sameWorld: !e.sameWorld, sameReference: !e.sameReference } : e)) }, real25.stats.nearDuplicates, casesNd25);
+      const statsVarNd25 = real25.stats.nearDuplicates.map((p) => (pairKey(p.a, p.b) === varKeyNd25 ? { ...p, identical: true } : p));
+      const badNd25 = [
+        ...neardupLedgerProblems(nd25, statsVarNd25, casesNd25),
+        ...neardupLedgerProblems({ ...nd25, pairs: nd25.pairs.map((e) => (pairKey(e.a, e.b) === varKeyNd25 ? { ...e, cluster: 'ND-08' } : e)) }, real25.stats.nearDuplicates, casesNd25),
+        ...neardupLedgerProblems(nd25, [...real25.stats.nearDuplicates, { a: 'core.a', b: 'core.b', score: 1, identical: true, agent: 'core' }], casesNd25),
+        ...neardupLedgerProblems({ ...nd25, pairs: [...nd25.pairs, { a: 'core.x', b: 'core.y', category: 'contrast' as const, cluster: 'ND-06', sameWorld: true, sameReference: true, addedValue: 'x' }] }, real25.stats.nearDuplicates, casesNd25),
+        ...neardupLedgerProblems({ ...nd25, clusters: nd25.clusters.map((cl) => (cl.id === 'ND-09' ? { ...cl, cases: cl.cases.slice(0, 2) } : cl)) }, real25.stats.nearDuplicates, casesNd25),
+      ];
+      check('V1.25 近重复台账有牙：漏记一对 → 「没有记录」；声明的世界 / 参考轨迹相同与事实不符 → 报出；题面完全相同的对子记成表达变体 → 报出；对子记到了别的簇 → 报出；validate 新报出一对 → 报出；台账里的对子已不在报出的里 → 「过期」；簇里的用例与对子连出来的连通分量对不上 → 报出',
+        dropNd25.some((p) => p.includes('没有记录')) && flipNd25.some((p) => p.includes('台账写 sameWorld')) && flipNd25.some((p) => p.includes('台账写 sameReference'))
+        && badNd25.some((p) => p.includes('不是表达变体')) && badNd25.some((p) => p.includes('没有都记在簇 ND-08')) && badNd25.some((p) => p.includes('core.a')) && badNd25.some((p) => p.includes('过期了')) && badNd25.some((p) => p.includes('对不上')),
+        JSON.stringify({ drop: dropNd25.slice(0, 2), flip: flipNd25, bad: badNd25.slice(0, 8) }));
+      const compNd25 = nearDupComponents([{ a: 'a', b: 'b' }, { a: 'b', b: 'c' }, { a: 'x', b: 'y' }]);
+      const idsNd25 = ['a', 'b', 'c', 'x', 'y', 'z'];
+      const wNd25 = nearDupWeights({ ...nd25, clusters: [{ id: 'ND-90', agent: 'demo', cases: ['a', 'b', 'c'], correlation: 'high', weighting: 'even', note: 'x' }, { id: 'ND-91', agent: 'demo', cases: ['x', 'y'], correlation: 'high', weighting: 'half', note: 'x' }] }, idsNd25);
+      const onlyNd25 = weightedInterval(idsNd25.slice(0, 3).map((id) => ({ pass: 1, judged: 1, weight: wNd25.get(id) ?? 1, group: 'ND-90' })));
+      const halfNd25 = weightedInterval(idsNd25.slice(3, 5).map((id) => ({ pass: 1, judged: 1, weight: wNd25.get(id) ?? 1 })));
+      const samplesNd25: Array<Array<[number, number]>> = [[[1, 1]], [[1, 1], [1, 1]], [[1, 1], [0, 1]], [[1, 2], [0, 2], [1, 1]], Array.from({ length: 12 }, (_, i) => [i % 4 === 0 ? 0 : 1, 1] as [number, number]), Array.from({ length: 40 }, (_, i) => [i % 5 === 0 ? 0 : 1, 1] as [number, number])];
+      const sameNd25 = samplesNd25.every((rows) => { const a = weightedInterval(rows.map(([y, m]) => ({ pass: y, judged: m, weight: 1 }))).interval; const b = clusteredInterval(rows); return a != null && b != null && a[0] === b[0] && a[1] === b[1]; });
+      const baseNd25 = Array.from({ length: 27 }, (_, i) => ({ pass: i % 3 === 0 ? 0 : 1, judged: 1, weight: 1 }));
+      const withTailNd25 = (tail: number[], merged: boolean) => weightedInterval([...baseNd25, ...tail.map((y) => ({ pass: y, judged: 1, weight: merged ? 1 / 3 : 1, group: merged ? 'ND' : undefined }))]);
+      const keepsNd25 = [withTailNd25([1, 1, 1], false), withTailNd25([1, 0, 1], false)];
+      const evensNd25 = [withTailNd25([1, 1, 1], true), withTailNd25([1, 0, 1], true)];
+      const coversNd25 = (outer: [number, number] | null, inner: [number, number] | null): boolean => outer != null && inner != null && outer[0] <= inner[0] && outer[1] >= inner[1];
+      check('V1.25 连簇、权重与加权区间：A～B、B～C 连成一个簇、X～Y 另一个；不在簇里的算 1，even 的簇各 1/n、half 的簇各 0.5；一个簇单独算时有效样本量是 1；权重全是 1、没有分簇时 weightedInterval 与 clusteredInterval 逐位相同；30 条用例里 3 条同簇各算 1/3 → 有效样本量 30→28、区间只会变宽不会变窄（三条结果一致与有一条不同两种情形）',
+        JSON.stringify(compNd25) === JSON.stringify([['a', 'b', 'c'], ['x', 'y']])
+        && idsNd25.map((id) => wNd25.get(id)).join(',') === [1 / 3, 1 / 3, 1 / 3, 0.5, 0.5, 1].join(',')
+        && Math.abs(onlyNd25.nEff - 1) < 1e-9 && onlyNd25.groups === 1 && Math.abs(halfNd25.nEff - 2) < 1e-9 && halfNd25.groups === 2
+        && sameNd25 && keepsNd25.every((k) => k.nEff === 30) && evensNd25.every((e) => Math.abs(e.nEff - 28) < 1e-9)
+        && evensNd25.every((e, i) => coversNd25(e.interval, keepsNd25[i]?.interval ?? null)),
+        JSON.stringify({ comp: compNd25, w: idsNd25.map((id) => wNd25.get(id)), same: sameNd25, keep: keepsNd25.map((k) => [k.rate, k.nEff, k.interval]), even: evensNd25.map((e) => [e.rate, e.nEff, e.interval]) }));
+    }
     at('V1.9 applyUnifiedDiff 照抄旗舰（逐行 + 差分）');
     {
       const anchor = (realAgent('pan-executor')?.provenance ?? []).find((a) => a.of === 'protocol.fileReadback');

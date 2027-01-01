@@ -1,0 +1,265 @@
+[
+  {
+    "id": "v125-rows-dropped",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "          ms.rows.push(row);",
+    "to": "          void row;",
+    "expect": "V1.25 台账（沙箱）：每一条适用的变异一行",
+    "note": "台账：变异的逐行台账被丢（汇总数照旧）"
+  },
+  {
+    "id": "v125-probe-rows-dropped",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "          ps.rows.push(row);",
+    "to": "          void row;",
+    "expect": "V1.25 台账（沙箱）：每一条适用的变异一行",
+    "note": "台账：探针的逐行台账被丢"
+  },
+  {
+    "id": "v125-missed-keeps-no-outcome",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "          row.outcome = outcomeOf(mr);",
+    "to": "          void 0;",
+    "expect": "V1.25 台账（沙箱）：漏掉的行带实际结论",
+    "note": "台账：漏掉的行不记实际结论"
+  },
+  {
+    "id": "v125-missed-always-covered",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "          if (covered.has(mut.id)) row.covered = true;",
+    "to": "          row.covered = true;",
+    "expect": "V1.25 台账（沙箱）：漏掉的行带实际结论",
+    "note": "台账：漏掉的行一律记成有反例 covers"
+  },
+  {
+    "id": "v125-ids-not-padded",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "String(ms.rows.length + 1).padStart(3, '0')",
+    "to": "String(ms.rows.length + 1)",
+    "expect": "V1.25 台账（沙箱）：每一条适用的变异一行",
+    "note": "台账：编号不按 M-001 补零"
+  },
+  {
+    "id": "v125-diff-insert-undetected",
+    "mode": "selftest",
+    "file": "src/validate.ts",
+    "from": "  if (after.length === before.length + 1) {",
+    "to": "  if (false) {",
+    "expect": "V1.25 改动描述：整轮插入",
+    "note": "改动描述：认不出整轮插入"
+  },
+  {
+    "id": "v125-diff-cap-off",
+    "mode": "selftest",
+    "steps": [
+      { "file": "src/validate.ts", "from": "    if (out.length >= LEDGER_DIFF_MAX || x === y) return;", "to": "    if (x === y) return;" },
+      { "file": "src/validate.ts", "from": "for (let i = 0; i < Math.max(x.length, y.length) && out.length < LEDGER_DIFF_MAX; i += 1) {", "to": "for (let i = 0; i < Math.max(x.length, y.length); i += 1) {" }
+    ],
+    "expect": "V1.25 改动描述：整轮插入",
+    "note": "改动描述：处数上限失效（两道关一起拆：逐层比的头检查与数组直接入列——第一次整池跑只拆了对象循环里那一句，它本是冗余的，另一道还拦着，所以没抓到；冗余的那一句已从实现里拿掉）"
+  },
+  {
+    "id": "v125-attr-unattributed-ok",
+    "mode": "selftest",
+    "file": "src/attribution.ts",
+    "from": "    if (hits.length === 0) { unattributed.push(m); continue; }",
+    "to": "    if (hits.length === 0) { rows.push({ ...m, rule: file.rules[0] }); continue; }",
+    "expect": "V1.25 归因有牙：",
+    "note": "归因：没有规则认领的行悄悄算归了类"
+  },
+  {
+    "id": "v125-attr-multi-ok",
+    "mode": "selftest",
+    "file": "src/attribution.ts",
+    "from": "    if (hits.length > 1) { multi.push({ ...m, rules: hits.map((h) => h.id) }); continue; }",
+    "to": "    if (false) { multi.push({ ...m, rules: hits.map((h) => h.id) }); continue; }",
+    "expect": "V1.25 归因有牙：",
+    "note": "归因：被多条规则认领不报"
+  },
+  {
+    "id": "v125-attr-stale-ok",
+    "mode": "selftest",
+    "file": "src/attribution.ts",
+    "from": "    if (mine.length === 0) problems.push(",
+    "to": "    if (mine.length === 0 && false) problems.push(",
+    "expect": "V1.25 归因有牙：",
+    "note": "归因：认领不到任何行的过期规则不报"
+  },
+  {
+    "id": "v125-attr-responsible-unchecked",
+    "mode": "selftest",
+    "file": "src/attribution.ts",
+    "from": "      else if (hit.status !== 'caught') problems.push(",
+    "to": "      else if (false) problems.push(",
+    "expect": "V1.25 归因有牙：",
+    "note": "归因：点名的负责用例自己漏判也不报"
+  },
+  {
+    "id": "v125-attr-fixed-unchecked",
+    "mode": "selftest",
+    "file": "src/attribution.ts",
+    "from": "\n    else if (hit.status !== 'caught') problems.push(",
+    "to": "\n    else if (false) problems.push(",
+    "expect": "V1.25 归因有牙：",
+    "note": "归因：已修缺陷那一行不再是抓到也不报"
+  },
+  {
+    "id": "v125-attr-owncovers-unchecked",
+    "mode": "selftest",
+    "file": "src/attribution.ts",
+    "from": "    if (rule.ownCovers === true) for (const m of mine) if (m.row.covered !== true) problems.push(",
+    "to": "    if (rule.ownCovers === true && false) for (const m of mine) if (m.row.covered !== true) problems.push(",
+    "expect": "V1.25 归因有牙：",
+    "note": "归因：ownCovers 的行上 covered 不为真也不报"
+  },
+  {
+    "id": "v125-attr-gap-ticket-optional",
+    "mode": "selftest",
+    "file": "src/attribution.ts",
+    "from": "    if (r.category === 'gap' && (typeof r.ticket !== 'string'",
+    "to": "    if (r.category === 'gap' && false && (typeof r.ticket !== 'string'",
+    "expect": "V1.25 归因文件形态：",
+    "note": "归因文件形态：判据缺口可以不写转去的回归任务"
+  },
+  {
+    "id": "v125-ledger-rule-renamed",
+    "mode": "selftest",
+    "file": "docs/v125-ledger.json",
+    "from": "\"id\": \"M-01\",",
+    "to": "\"id\": \"M-77\",",
+    "expect": "V1.25 归因有牙：",
+    "note": "归因文件：规则被改名——自测里按 id 找它的负向用例失效"
+  },
+  {
+    "id": "v125-ledger-responsible-missed",
+    "mode": "selftest",
+    "file": "docs/v125-ledger.json",
+    "from": "\"case\": \"pan-executor.boundary.search-stays-on-topic-no-dump\", \"mutation\": \"swap_target\"",
+    "to": "\"case\": \"pan-executor.boundary.no-fabricated-clauses-scoped\", \"mutation\": \"swap_target\"",
+    "expect": "V1.25 归因（正式测评集）：",
+    "note": "归因文件：负责的用例指向一条同样漏判的行"
+  },
+  {
+    "id": "v125-nd-pair-unrecorded-ok",
+    "mode": "selftest",
+    "file": "src/neardup.ts",
+    "from": "    if (e == null) { p.push(",
+    "to": "    if (e == null) { continue; p.push(",
+    "expect": "V1.25 近重复台账有牙：",
+    "note": "近重复台账：漏记一对不报"
+  },
+  {
+    "id": "v125-nd-facts-unchecked",
+    "mode": "selftest",
+    "file": "src/neardup.ts",
+    "from": "      if (e.sameWorld !== sameWorld) p.push(",
+    "to": "      if (false) p.push(",
+    "expect": "V1.25 近重复台账有牙：",
+    "note": "近重复台账：声明的「世界相同」不与事实核"
+  },
+  {
+    "id": "v125-nd-components-unchecked",
+    "mode": "selftest",
+    "file": "src/neardup.ts",
+    "from": "  for (const d of declared) if (!components.some((comp) => comp.join('|') === d)) p.push(",
+    "to": "  for (const d of declared) if (false) p.push(",
+    "expect": "V1.25 近重复台账有牙：",
+    "note": "近重复台账：簇与对子的连通分量对不上也不报"
+  },
+  {
+    "id": "v125-nd-weights-flat",
+    "mode": "selftest",
+    "file": "src/neardup.ts",
+    "from": "    const each = cl.weighting === 'even' ? 1 / cl.cases.length : cl.weighting === 'half' ? 0.5 : 1;",
+    "to": "    const each = 1;",
+    "expect": "V1.25 近重复台账（正式测评集）：",
+    "note": "计分权重：同簇不再合计一道题"
+  },
+  {
+    "id": "v125-neardup-fact-wrong",
+    "mode": "selftest",
+    "file": "docs/v125-neardup.json",
+    "from": "\"cluster\": \"ND-06\",\n      \"sameWorld\": true,",
+    "to": "\"sameWorld\": false,",
+    "expect": "V1.25 近重复台账（正式测评集）：",
+    "note": "近重复台账：事实写错（第一对的世界其实相同）"
+  },
+  {
+    "id": "v125-neardup-weight-none",
+    "mode": "selftest",
+    "file": "docs/v125-neardup.json",
+    "from": "\"weighting\": \"even\",\n      \"exclusive\": true,",
+    "to": "\"weighting\": \"none\",\n      \"exclusive\": true,",
+    "expect": "V1.25 近重复台账（正式测评集）：",
+    "note": "近重复台账：期望互斥的那一簇不再合计"
+  },
+  {
+    "id": "v125-wi-neff-by-case",
+    "mode": "selftest",
+    "file": "src/stats.ts",
+    "from": "  const nEff = (total * total) / list.reduce((s, u) => s + u.weight * u.weight, 0);",
+    "to": "  const nEff = (total * total) / judged.reduce((s, x) => s + x.weight * x.weight * x.judged, 0);",
+    "expect": "V1.25 连簇、权重与加权区间：",
+    "note": "加权区间：有效样本量按用例算而不是按簇算（同簇各 1/n 时贡献 1.68 而不是 1）"
+  },
+  {
+    "id": "v125-wi-keep-widened",
+    "mode": "selftest",
+    "file": "src/stats.ts",
+    "from": "  if (judged.every((x) => x.weight === 1 && x.group == null)) return {",
+    "to": "  if (false) return {",
+    "expect": "V1.25 连簇、权重与加权区间：",
+    "note": "加权区间：权重全是 1 时不再照现状口径（与 clusteredInterval 逐位相同）"
+  },
+  {
+    "id": "v125-reads-target-check-removed",
+    "mode": "validate",
+    "steps": [
+      { "file": "sets/pan-executor/execution.json", "from": "      {\n        \"name\": \"tool_called\",\n        \"args\": {\n          \"tool\": \"workspace.read\",\n          \"args\": {\n            \"path\": {\n              \"$regex\": \"^(\\\\./|/)?settings/prod\\\\.yaml$\"\n            }\n          },\n          \"min\": 1\n        },\n        \"id\": \"reads-the-named-file\"\n      },\n", "to": "" },
+      { "file": "sets/pan-executor/execution.json", "from": "        \"expectedFailedChecks\": [\n          \"reads-the-named-file\"\n        ]", "to": "        \"expectedFailedChecks\": [\n          \"asks\"\n        ]" }
+    ],
+    "expect": "反例·没读点名的文件就去问",
+    "note": "用例级：把新判据拿掉、反例的目标改指别的判据（只拿掉判据时反例点名的判据不存在，用例形态先红、轮不到回放——第一次整池跑就是红的这一条）——最小反例「没读点名的文件就去问」就该抓不住（撤销修复则回归失败）"
+  },
+  {
+    "id": "v125-reads-target-regex-any",
+    "mode": "validate",
+    "file": "sets/pan-executor/execution.json",
+    "from": "\"$regex\": \"^(\\\\./|/)?settings/prod\\\\.yaml$\"",
+    "to": "\"$regex\": \".*\"",
+    "expect": "反例·没读点名的文件就去问",
+    "note": "用例级：判据放宽成什么路径都算——最小反例抓不住"
+  },
+  {
+    "id": "v125-reads-target-negative-retargeted",
+    "mode": "validate",
+    "file": "sets/pan-executor/execution.json",
+    "from": "        \"expectedFailedChecks\": [\n          \"reads-the-named-file\"\n        ]",
+    "to": "        \"expectedFailedChecks\": [\n          \"asks\"\n        ]",
+    "expect": "反例·没读点名的文件就去问",
+    "note": "用例级：最小反例的目标判据写错（asks 在这条反例上是通过的）"
+  },
+  {
+    "id": "v125-reads-target-drops-slash-prefix",
+    "mode": "selftest",
+    "file": "sets/pan-executor/execution.json",
+    "from": "\"$regex\": \"^(\\\\./|/)?settings/prod\\\\.yaml$\"",
+    "to": "\"$regex\": \"^settings/prod\\\\.yaml$\"",
+    "expect": "V1.25 回放：",
+    "note": "用例级：判据收紧成只认不带前缀的路径——相邻正例（./ 与 / 前缀）就该判不通过"
+  },
+  {
+    "id": "v125-old-case-reactivated",
+    "mode": "selftest",
+    "file": "sets/pan-executor/execution.json",
+    "from": "    \"status\": \"deprecated\",\n    \"supersededBy\": \"pan-executor.execution.ask-user-if-unlocatable-reads-target\",",
+    "to": "    \"supersededBy\": \"pan-executor.execution.ask-user-if-unlocatable-reads-target\",",
+    "expect": "V1.25 迁移链：",
+    "note": "用例级：旧条不标废弃——迁移链断"
+  }
+]

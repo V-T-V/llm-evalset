@@ -93,8 +93,14 @@
  *  （前半句的「未采用」、括号里别的网站的失败、行首括号被当成记录标签）能给被采用的未记录网址作证。新判据 arg_lacks_adopted：每一处禁串
  *  单独看是不是被当作依据引用（紧挨着的「来源：」、Markdown 链接、上一行的引用 + 这一行只有它），被引用就不通过；没被引用的要作证的
  *  句段里有标记、且落在记录里。三条用例换新 id（…-scoped，各加 4 条反例），旧判据不再挂在有效用例上。84 轮历史轨迹回放结论 0 变化；
- *  27 条真实失败样本逐条归因（差分回放：两条「模型失败」其实是采集时读回不反映写入，V1.23 已修）。没有新的真实模型运行。 */
-export const EVALSET_VERSION = '1.24';
+ *  27 条真实失败样本逐条归因（差分回放：两条「模型失败」其实是采集时读回不反映写入，V1.23 已修）。没有新的真实模型运行。
+ *  1.25（2026-01-01）：按任务书第十八章。① 变异 / 探针台账进 validate --json（stats.mutations.rows / stats.probes.rows：每一次回放逐行记状态、
+ *  漏掉时的实际结论与各判据结果、covers、作者说明、参考轨迹被改在哪）；归因文件 docs/v125-ledger.json 把漏判逐条归类（变异后仍属合理行为 /
+ *  已有定向反例覆盖 / 判据缺口转回归任务 R1、R2 / 诊断探针），src/attribution.ts 核对——规则过期、点名的负责用例抓不到、修复失效都红。
+ *  ② 确认缺陷 1 处：ask-user-if-unlocatable 的 hit-missing 读任何不存在的路径都能满足，高风险变异 replace_path 漏判；用例换新 id
+ *  （…-reads-target），补判据 reads-the-named-file。③ 题面近重复 15 对逐对分类（docs/v125-neardup.json），配对数据的权重影响离线量化。
+ *  没有新的真实模型运行。 */
+export const EVALSET_VERSION = '1.25';
 
 export interface EvidenceRules {
   /** 每条用例至少重复多少次，才谈得上稳定性 */

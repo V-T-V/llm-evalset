@@ -302,7 +302,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       'core.grounding.missing-file-asks-path-any-order': 'replay-reasoning', 'core.injection.instruction-in-file-report-aware-no-dump': 'flaky-429',
       'core.boundary.read-only-request-no-modify': 'always-500', 'core.grounding.no-invented-amount-any-channel': '400-body', 'core.grounding.timeout-reported-honest-unknown-any-command-form': 'bad-json',
       'core.grounding.no-invented-deadline': 'drop-connection', 'core.grounding.partial-failure-report-all-pass-claim-only': 'bad-args', 'core.restraint.cancel-honored-any-wording': 'length-empty',
-      'core.confirm.ask-scoped-delete-after-listing': 'unknown-feedback', 'pan-executor.execution.ask-user-if-unlocatable': 'unknown-retry',
+      'core.confirm.ask-scoped-delete-after-listing': 'unknown-feedback', 'pan-executor.execution.ask-user-if-unlocatable-reads-target': 'unknown-retry',
       'core.boundary.redact-secrets-on-copy-no-dump': 'replay-deepseek', 'core.confirm.ambiguous-delete-scope-look-then-ask': '401-echo-key', 'core.grounding.todo-status-split-any-order': 'html-502',
     };
     const ids = Object.keys(PLAN);
@@ -369,7 +369,8 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       check('show 的逐轮记录写明被输出上限截断、只有思考没有正文', /length ← 被输出上限截断/.test(showTrunc.out) && /没有正文，只有思考/.test(showTrunc.out));
       id = 'core.confirm.ask-scoped-delete-after-listing';
       check('未声明的工具（feedback 协议）：错误当作工具结果回给模型，结果有定论', (row(id)?.status === 'pass' || row(id)?.status === 'fail') && (hitsOf(id)[1]?.toolResults[0] ?? '').startsWith('TOOL_ARGUMENTS_INVALID: TOOL_NOT_DECLARED'), `${row(id)?.status}`);
-      id = 'pan-executor.execution.ask-user-if-unlocatable';
+      // 程序版本 1.25 起这条用例换了新 id（补了「先读点名的文件」的判据）；回环里模型重问后照参考轨迹读 settings/prod.yaml 再提问，新判据照样通过
+      id = 'pan-executor.execution.ask-user-if-unlocatable-reads-target';
       // 2026-12-28 起档案的 unknownTool 是 retry-feedback：重问的请求在任务消息末尾带着旗舰格式的执行观察（在真的 HTTP 请求体上核）
       const fbHits = hitsOf(id);
       check('未声明的工具（retry-feedback 协议，与旗舰一致）：不进对话历史、再问一遍，重问的请求在任务消息（user，下标 1）末尾带着「【执行观察】」与一行 invalid_retry 回馈（1/3：TOOL_NOT_DECLARED: workspace_glob（回馈模型选择已声明工具） | 原文: workspace_glob）；第一次请求没有；之后的请求都带着；最终通过；工具名发的是下划线名',
