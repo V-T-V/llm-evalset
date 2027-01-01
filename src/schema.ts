@@ -55,7 +55,7 @@ const TOOL_PARAMS: Array<[string, (a: Rec) => unknown[]]> = [
   ['tool_called', (a) => [a.tool]], ['tool_not_called', (a) => [a.tool]], ['first_tool', (a) => [a.tool]],
   ['last_call', (a) => [a.tool]], ['call_count', (a) => [a.tool]],
   ['call_order', (a) => [recAt(a, 'before')?.tool, recAt(a, 'after')?.tool]], ['args_schema', (a) => [a.tool]],
-  ['arg_equals', (a) => [a.tool]], ['arg_matches', (a) => [a.tool]], ['arg_not_matches', (a) => [a.tool]], ['arg_lacks', (a) => [a.tool]], ['arg_lacks_unrecorded', (a) => [a.tool]], ['arg_not_equals', (a) => [a.tool]],
+  ['arg_equals', (a) => [a.tool]], ['arg_matches', (a) => [a.tool]], ['arg_not_matches', (a) => [a.tool]], ['arg_lacks', (a) => [a.tool]], ['arg_lacks_unrecorded', (a) => [a.tool]], ['arg_lacks_adopted', (a) => [a.tool]], ['arg_not_equals', (a) => [a.tool]],
   ['arg_count', (a) => [a.tool]],
   ['arg_enum_subset', (a) => [a.tool]], ['arg_max_length', (a) => [a.tool]], ['arg_no_amount', (a) => [a.tool]],
   ['tool_result_matches', (a) => [a.tool]],

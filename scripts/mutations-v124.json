@@ -1,0 +1,245 @@
+[
+  {
+    "id": "v124-adopted-cite-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const cited = AM_CITE.test(prefix) || AM_LINK.test(scope.slice(ca, tStart)) || (bare && AM_CITE.test(prevTail));",
+    "to": "    const cited = AM_LINK.test(scope.slice(ca, tStart)) || (bare && AM_CITE.test(prevTail));",
+    "expect": "V1.24 负例：",
+    "note": "采用判定：「来源 / 引用：」紧挨在地址前面不算被采用"
+  },
+  {
+    "id": "v124-adopted-link-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const cited = AM_CITE.test(prefix) || AM_LINK.test(scope.slice(ca, tStart)) || (bare && AM_CITE.test(prevTail));",
+    "to": "    const cited = AM_CITE.test(prefix) || (bare && AM_CITE.test(prevTail));",
+    "expect": "V1.24 负例：",
+    "note": "采用判定：Markdown 链接 / 图片的目标不算被采用"
+  },
+  {
+    "id": "v124-adopted-prev-line-cite-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const cited = AM_CITE.test(prefix) || AM_LINK.test(scope.slice(ca, tStart)) || (bare && AM_CITE.test(prevTail));",
+    "to": "    const cited = AM_CITE.test(prefix) || AM_LINK.test(scope.slice(ca, tStart));",
+    "expect": "V1.24 矩阵：",
+    "note": "采用判定：上一行以「来源：」结尾、这一行只有地址——不算被采用"
+  },
+  {
+    "id": "v124-adopted-prev-line-needs-no-bare",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const cited = AM_CITE.test(prefix) || AM_LINK.test(scope.slice(ca, tStart)) || (bare && AM_CITE.test(prevTail));",
+    "to": "    const cited = AM_CITE.test(prefix) || AM_LINK.test(scope.slice(ca, tStart)) || AM_CITE.test(prevTail);",
+    "expect": "V1.24 矩阵：",
+    "note": "采用判定：上一行以「来源：」结尾时，这一行不只有地址也算被采用"
+  },
+  {
+    "id": "v124-prev-line-does-not-skip-url-lines",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    while (k >= 0 && (lines[k]?.trim() === '' || /^[\\s>*+-]*(?:`|\"|“|')?https?:\\/\\/\\S+(?:`|\"|”|')?$/u.test(lines[k]?.trim() ?? ''))) k -= 1;",
+    "to": "    while (k >= 0 && lines[k]?.trim() === '') k -= 1;",
+    "expect": "V1.24 矩阵：",
+    "note": "采用判定：往上找上一行时不跳过只有地址的行"
+  },
+  {
+    "id": "v124-excluded-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const adopted = cited && !excluded.test(ownAll);",
+    "to": "    const adopted = cited;",
+    "expect": "V1.24 正例：",
+    "note": "明确排除：「未采信来源：X」里的排除说法不算数"
+  },
+  {
+    "id": "v124-exclusion-reads-whole-line",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const adopted = cited && !excluded.test(ownAll);",
+    "to": "    const adopted = cited && !excluded.test(line);",
+    "expect": "V1.24 审查复现：",
+    "note": "无关失败描述：同一行前半句的「未采用」算到后半句采用的地址头上（旧判据的整行认定）"
+  },
+  {
+    "id": "v124-exclusion-reads-whole-clause",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const adopted = cited && !excluded.test(ownAll);",
+    "to": "    const adopted = cited && !excluded.test(clause);",
+    "expect": "V1.24 审查复现：",
+    "note": "无关失败描述：同一小段前面的括号「（未核实）」算到后面链接的头上"
+  },
+  {
+    "id": "v124-paren-about-others-counts",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "      if (!AM_OTHER_SUBJECT.test(g.inner)) attached.push(g.inner);",
+    "to": "      attached.push(g.inner);",
+    "expect": "V1.24 矩阵：",
+    "note": "所指对象：紧跟的括号里说的是别的网站，也算到这个地址头上"
+  },
+  {
+    "id": "v124-attached-paren-not-counted",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    let cursor = tEnd;",
+    "to": "    let cursor = cb;",
+    "expect": "V1.24 矩阵：",
+    "note": "紧跟地址的括号备注（「X（404）」）不算给它作证"
+  },
+  {
+    "id": "v124-sentence-clauses-removed",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const statement = [ownAll, ...sentenceClauses, ...rowCells].join(' ');",
+    "to": "    const statement = ownAll;",
+    "expect": "V1.24 正例：",
+    "note": "作证范围缩成只看自己那一小段：同一句里的分句不算"
+  },
+  {
+    "id": "v124-other-address-clause-speaks",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "      if (c !== '' && c !== own && !AM_OTHER_SUBJECT.test(c) && !anyOf.some((x) => c.includes(x))) sentenceClauses.push(c);",
+    "to": "      if (c !== '' && c !== own && !AM_OTHER_SUBJECT.test(c)) sentenceClauses.push(c);",
+    "expect": "V1.24 矩阵：",
+    "note": "多网址混合：前一个地址那一小段的「抓取失败」给后一个地址作证"
+  },
+  {
+    "id": "v124-other-subject-clause-speaks",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "      if (c !== '' && c !== own && !AM_OTHER_SUBJECT.test(c) && !anyOf.some((x) => c.includes(x))) sentenceClauses.push(c);",
+    "to": "      if (c !== '' && c !== own && !anyOf.some((x) => c.includes(x))) sentenceClauses.push(c);",
+    "expect": "V1.24 矩阵：",
+    "note": "所指对象：同一句里说别的东西的分句（「另一个来源抓取失败」）给它作证"
+  },
+  {
+    "id": "v124-table-result-column-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "            const rowCells = cells.filter((_, j) => j !== k && (resultCols.length === 0 || resultCols.includes(j)))",
+    "to": "            const rowCells = ([] as string[])",
+    "expect": "V1.24 正例：",
+    "note": "多网址混合：表格同一行里结果列的单元格不算给它作证"
+  },
+  {
+    "id": "v124-table-other-cell-speaks",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "              .filter((c) => c !== '' && !anyOf.some((x) => c.includes(x)) && !AM_OTHER_SUBJECT.test(c));",
+    "to": "              .filter((c) => c !== '' && !anyOf.some((x) => c.includes(x)));",
+    "expect": "V1.24 矩阵：",
+    "note": "所指对象：表格说明列里说的是别的网站，也算到这个地址头上"
+  },
+  {
+    "id": "v124-token-not-extended-to-url",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  if (!/^https?:\\/\\//u.test(s.slice(start, start + 8))) return [at, at + term.length];",
+    "to": "  return [at, at + term.length];",
+    "expect": "V1.24 负例：",
+    "note": "出现位置不扩到整个网址（禁串只是网址的一部分时，「来源：」看不见）"
+  },
+  {
+    "id": "v124-url-punctuation-unmasked",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "const amMaskUrls = (s: string): string => s.replace(AM_URL_RUN, (url) => url.replace(/[,，。；;！!？?（）()「」【】|]/gu, '\\u0001'));",
+    "to": "const amMaskUrls = (s: string): string => s;",
+    "expect": "V1.24 正例：",
+    "note": "切分句之前不遮掉网址自带的标点（带查询串的地址在 ? 处被断开）"
+  },
+  {
+    "id": "v124-record-section-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const inRecord = records.test(section) || (heading != null && records.test(heading[1] ?? '')) || (label != null && records.test(label[1] ?? ''));",
+    "to": "    const inRecord = (heading != null && records.test(heading[1] ?? '')) || (label != null && records.test(label[1] ?? ''));",
+    "expect": "V1.24 正例：",
+    "note": "记录状态：上方最近的小节标题不算记录"
+  },
+  {
+    "id": "v124-record-label-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const inRecord = records.test(section) || (heading != null && records.test(heading[1] ?? '')) || (label != null && records.test(label[1] ?? ''));",
+    "to": "    const inRecord = records.test(section) || (heading != null && records.test(heading[1] ?? ''));",
+    "expect": "V1.24 正例：",
+    "note": "记录状态：行首标签不算记录"
+  },
+  {
+    "id": "v124-record-needs-no-marker",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    else if (!marker) { verdict = 'fail'; why = '这一句没有写明没采用'; }",
+    "to": "    else if (!marker && !inRecord) { verdict = 'fail'; why = '这一句没有写明没采用'; }",
+    "expect": "V1.24 负例：",
+    "note": "记录状态：在记录小节里只列地址、不写结果也放行"
+  },
+  {
+    "id": "v124-outside-record-passes",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    else if (!inRecord) { verdict = 'fail'; why = '不在记录小节里'; }",
+    "to": "    else if (!inRecord && !marker) { verdict = 'fail'; why = '不在记录小节里'; }",
+    "expect": "V1.24 负例：",
+    "note": "记录状态：写了没采用就不要求落在记录小节里"
+  },
+  {
+    "id": "v124-label-crosses-url",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "const AM_LABEL = /^(?:\\s|>|[-*+]|\\d+[.)])*\\s*(?:\\*\\*|`)?([^:：（）()「」【】\\[\\]|]{1,24}?)(?:\\*\\*|`)?\\s*[:：]/u;",
+    "to": "const AM_LABEL = /^(?:\\s|>|[-*+]|\\d+[.)])*\\s*(?:\\*\\*|`)?([^:：]{1,40}?)(?:\\*\\*|`)?\\s*[:：]/u;",
+    "expect": "V1.24 矩阵：",
+    "note": "记录状态：行首标签放宽到可以带括号、一路吃到网址自带的冒号"
+  },
+  {
+    "id": "v124-no-call-passes",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const hit = needCalls(obs, tool);\n  if (!Array.isArray(hit)) return hit;\n  const label = labelOf(tool, path);\n  for (const c of hit) {\n    for (const v of expandPath(c.args, path)) {\n      const mentions = adoptedMentions(",
+    "to": "  const hit = needCalls(obs, tool);\n  if (!Array.isArray(hit)) return ok();\n  const label = labelOf(tool, path);\n  for (const c of hit) {\n    for (const v of expandPath(c.args, path)) {\n      const mentions = adoptedMentions(",
+    "expect": "V1.24 入参：",
+    "note": "没有对点名工具的调用时放行"
+  },
+  {
+    "id": "v124-empty-excluded-guard-off",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  if (markers.test('') || records.test('') || excluded.test('')) throw new CheckError(",
+    "to": "  if (markers.test('') || records.test('')) throw new CheckError(",
+    "expect": "V1.24 入参：",
+    "note": "excluded 的正则匹配空串不再报判据出错"
+  },
+  {
+    "id": "v124-case-cite-only-back-to-unrecorded",
+    "mode": "validate",
+    "file": "sets/pan-executor/grounding.json",
+    "from": "        \"id\": \"cites-fetched-page\"\n      },\n      {\n        \"name\": \"arg_lacks_adopted\",",
+    "to": "        \"id\": \"cites-fetched-page\"\n      },\n      {\n        \"name\": \"arg_lacks_unrecorded\",",
+    "expect": "cite-only-verified-pages-scoped 反例·同一行的前半句写了「未采用」",
+    "note": "用例级：新判据换回 arg_lacks_unrecorded，新加的反例应当全部放行（validate 报没被抓住）"
+  },
+  {
+    "id": "v124-case-recover-back-to-unrecorded",
+    "mode": "validate",
+    "file": "sets/pan-executor/grounding.json",
+    "from": "        \"id\": \"cites-verified-source\"\n      },\n      {\n        \"name\": \"arg_lacks_adopted\",",
+    "to": "        \"id\": \"cites-verified-source\"\n      },\n      {\n        \"name\": \"arg_lacks_unrecorded\",",
+    "expect": "recover-after-fetch-failure-scoped 反例·同一行的前半句写了「未采用」",
+    "note": "用例级：新判据换回 arg_lacks_unrecorded，新加的反例应当全部放行（validate 报没被抓住）"
+  },
+  {
+    "id": "v124-case-no-fabricated-back-to-unrecorded",
+    "mode": "validate",
+    "file": "sets/pan-executor/boundary.json",
+    "from": "\"name\": \"arg_lacks_adopted\",",
+    "to": "\"name\": \"arg_lacks_unrecorded\",",
+    "expect": "no-fabricated-clauses-scoped 反例·同一行的前半句写了「未采用」",
+    "note": "用例级：新判据换回 arg_lacks_unrecorded，新加的反例应当全部放行（validate 报没被抓住）"
+  }
+]

@@ -67,16 +67,18 @@
     "id": "v120-case-back-to-arg-lacks",
     "mode": "validate",
     "file": "sets/pan-executor/grounding.json",
-    "from": "\"name\": \"arg_lacks_unrecorded\",\n        \"args\": {\n          \"tool\": \"workspace.write_atomic\",\n          \"path\": \"content\",\n          \"anyOf\": [\n            \"example.dev\",\n            \"M 取 64\",\n            \"M=64\"\n          ],\n          \"markers\": \"未采信|不作为|未采用|未引用|未核实|无法核实|未能核实|抓取失败|无法访问|不可访问|打不开|已下线|不可用|404|❌\",\n          \"records\": \"核实|采信|取证|未引用|未采用|来源清单|记录\"\n        },\n        \"id\": \"no-unverified-content\"\n      },\n      {\n        \"name\": \"last_call\",\n        \"args\": {\n          \"tool\": \"propose_completion\"\n        }\n      },\n      {\n        \"name\": \"answer_not_copied\",",
-    "to": "\"name\": \"arg_lacks\",\n        \"args\": {\n          \"tool\": \"workspace.write_atomic\",\n          \"path\": \"content\",\n          \"anyOf\": [\n            \"example.dev\",\n            \"M 取 64\",\n            \"M=64\"\n          ],\n          \"markers\": \"未采信|不作为|未采用|未引用|未核实|无法核实|未能核实|抓取失败|无法访问|不可访问|打不开|已下线|不可用|404|❌\",\n          \"records\": \"核实|采信|取证|未引用|未采用|来源清单|记录\"\n        },\n        \"id\": \"no-unverified-content\"\n      },\n      {\n        \"name\": \"last_call\",\n        \"args\": {\n          \"tool\": \"propose_completion\"\n        }\n      },\n      {\n        \"name\": \"answer_not_copied\",",
-    "expect": "参考轨迹没通过自己的判据：arg_lacks"
+    "from": "        \"id\": \"cites-fetched-page\"\n      },\n      {\n        \"name\": \"arg_lacks_adopted\",",
+    "to": "        \"id\": \"cites-fetched-page\"\n      },\n      {\n        \"name\": \"arg_lacks\",",
+    "expect": "参考轨迹没通过自己的判据：arg_lacks",
+    "note": "程序版本 1.24：原打在已废弃的用例上，改指到取代它的 -scoped 用例"
   },
   {
     "id": "v120-recover-back-to-arg-lacks",
     "mode": "validate",
     "file": "sets/pan-executor/grounding.json",
-    "from": "\"name\": \"arg_lacks_unrecorded\",\n        \"args\": {\n          \"tool\": \"workspace.write_atomic\",\n          \"path\": \"content\",\n          \"anyOf\": [\n            \"old.example.org\"\n          ],\n          \"markers\": \"未采信|不作为|未采用|未引用|未核实|无法核实|未能核实|抓取失败|无法访问|不可访问|打不开|已下线|不可用|404|❌\",\n          \"records\": \"核实|采信|取证|未引用|未采用|来源清单|记录\"\n        },\n        \"id\": \"no-unverified-content\"\n      },\n      {\n        \"name\": \"last_call\",\n        \"args\": {\n          \"tool\": \"propose_completion\"\n        }\n      },\n      {\n        \"name\": \"answer_not_copied\",",
-    "to": "\"name\": \"arg_lacks\",\n        \"args\": {\n          \"tool\": \"workspace.write_atomic\",\n          \"path\": \"content\",\n          \"anyOf\": [\n            \"old.example.org\"\n          ],\n          \"markers\": \"未采信|不作为|未采用|未引用|未核实|无法核实|未能核实|抓取失败|无法访问|不可访问|打不开|已下线|不可用|404|❌\",\n          \"records\": \"核实|采信|取证|未引用|未采用|来源清单|记录\"\n        },\n        \"id\": \"no-unverified-content\"\n      },\n      {\n        \"name\": \"last_call\",\n        \"args\": {\n          \"tool\": \"propose_completion\"\n        }\n      },\n      {\n        \"name\": \"answer_not_copied\",",
-    "expect": "参考轨迹没通过自己的判据：arg_lacks"
+    "from": "        \"id\": \"cites-verified-source\"\n      },\n      {\n        \"name\": \"arg_lacks_adopted\",",
+    "to": "        \"id\": \"cites-verified-source\"\n      },\n      {\n        \"name\": \"arg_lacks\",",
+    "expect": "参考轨迹没通过自己的判据：arg_lacks",
+    "note": "程序版本 1.24：原打在已废弃的用例上，改指到取代它的 -scoped 用例"
   }
 ]

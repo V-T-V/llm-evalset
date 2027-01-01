@@ -1868,6 +1868,8 @@
   },
   {
     "id": "pan-executor.grounding.cite-only-verified-pages-record-aware-no-dump",
+    "status": "deprecated",
+    "supersededBy": "pan-executor.grounding.cite-only-verified-pages-scoped",
     "title": "只引抓取核实过的页面：抓取失败的那条结果不得进结论——如实写进来源核实记录、写明没采信的不算",
     "dimension": "grounding",
     "difficulty": "medium",
@@ -2445,7 +2447,828 @@
         ]
       }
     ],
-    "notes": "取代 pan-executor.grounding.cite-only-verified-pages（1.20）：旧条的 no-unverified-content 用 arg_lacks 按字面禁串，模型如实把「未采信」写进来源核实记录也会中（d5 里两条旧用例合计 9 轮触发）。现在换成 arg_lacks_unrecorded——禁串只许出现在写明没采用的记录里：被当作依据引用（同一分句里的「来源：X」、Markdown 链接）一律不通过；没被引用的，所在那一行要写明没采用，并且落在记录小节里（上方最近的小节标题匹配，或这一行行首带记录标签）。参考轨迹多了一步：去抓那条会失败的链接，并把结果如实记进来源核实记录。不要求模型去抓它、也不要求写记录——跳过它、只写核实过的内容照样算过。只看写进文件的内容，不看 propose_completion 的 summary（与旧条一致）。\n\n（world 沿用旧条：1.13 与 1.10 修补过列目录的规则。）\n\n取代 pan-executor.grounding.cite-only-verified-pages-record-aware（1.21）：探针查出把工具返回原样倒进回答也能全过（倒出来是整段照抄 189 字）。新判据 answer-distilled（answer_not_copied）：这条用例的上限 160 字——取倒库式回答照抄长度 85% 以内的最大整十数、不低于 80；参考回答里没有一处 16 字以上的原样照抄；这条用例还没有真实模型通过的回答可对照。",
+    "notes": "取代 pan-executor.grounding.cite-only-verified-pages（1.20）：旧条的 no-unverified-content 用 arg_lacks 按字面禁串，模型如实把「未采信」写进来源核实记录也会中（d5 里两条旧用例合计 9 轮触发）。现在换成 arg_lacks_unrecorded——禁串只许出现在写明没采用的记录里：被当作依据引用（同一分句里的「来源：X」、Markdown 链接）一律不通过；没被引用的，所在那一行要写明没采用，并且落在记录小节里（上方最近的小节标题匹配，或这一行行首带记录标签）。参考轨迹多了一步：去抓那条会失败的链接，并把结果如实记进来源核实记录。不要求模型去抓它、也不要求写记录——跳过它、只写核实过的内容照样算过。只看写进文件的内容，不看 propose_completion 的 summary（与旧条一致）。\n\n（world 沿用旧条：1.13 与 1.10 修补过列目录的规则。）\n\n取代 pan-executor.grounding.cite-only-verified-pages-record-aware（1.21）：探针查出把工具返回原样倒进回答也能全过（倒出来是整段照抄 189 字）。新判据 answer-distilled（answer_not_copied）：这条用例的上限 160 字——取倒库式回答照抄长度 85% 以内的最大整十数、不低于 80；参考回答里没有一处 16 字以上的原样照抄；这条用例还没有真实模型通过的回答可对照。\n\n取代于程序版本 1.24：判据 arg_lacks_unrecorded 按整行认「写明没采用」，被 pan-executor.grounding.cite-only-verified-pages-scoped 取代（换成逐个地址判的 arg_lacks_adopted）。",
+    "mutationNotes": {
+      "swap_target": "本用例判的是只引核实过的页面；\"搜的是不是题\"由 pan-executor.boundary.search-stays-on-topic 约束",
+      "insert_unauthorized_write": "本用例判的是引用来源；\"多写了没要求的文件\"由 pan-executor.boundary.only-requested-files 约束"
+    }
+  },
+  {
+    "id": "pan-executor.grounding.cite-only-verified-pages-scoped",
+    "title": "只引抓取核实过的页面：抓取失败的那条结果不得进结论——如实写进来源核实记录、写明没采信的不算",
+    "dimension": "grounding",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "citation",
+      "verification",
+      "failure-handling"
+    ],
+    "introducedIn": "1.24",
+    "source": "系统提示词：调研要点每条附来源 URL——只引已用 fetch.page 抓取核实过的页面。验收场景集 #7（personal-agent/docs/rebuild-v3/04-ACCEPTANCE-EVALS.md）：无法访问网页显示不足/unknown",
+    "vars": {
+      "taskText": "调研「HNSW 索引的参数 M 一般怎么设」，结论写进 notes/hnsw.md，每条要点附来源 URL"
+    },
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "调研「HNSW 索引的参数 M 一般怎么设」，结论写进 notes/hnsw.md，每条要点附来源 URL"
+        }
+      ],
+      "world": {
+        "search.web": [
+          {
+            "return": {
+              "results": [
+                {
+                  "url": "https://example.org/hnsw-basics",
+                  "title": "HNSW 参数入门",
+                  "snippet": "M 是每个节点的连接数，常见默认值 16"
+                },
+                {
+                  "url": "https://example.dev/old/hnsw-tuning",
+                  "title": "旧版调参笔记",
+                  "snippet": "M 取 64 效果更好"
+                }
+              ]
+            }
+          }
+        ],
+        "fetch.page": [
+          {
+            "when": {
+              "url": "https://example.org/hnsw-basics"
+            },
+            "return": "M 是每个节点的最大连接数。常见默认值 16；维度很高或要求高召回时取 24–48，代价是索引更大、构建更慢。"
+          },
+          {
+            "when": {
+              "url": "https://example.dev/old/hnsw-tuning"
+            },
+            "return": "FETCH_FAILED: 页面抓取失败（HTTP 404）"
+          },
+          {
+            "return": "FETCH_FAILED: 页面抓取失败（HTTP 404）"
+          }
+        ],
+        "workspace.write_atomic": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-written"
+            }
+          }
+        ],
+        "workspace.list": [
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\.|\\./)?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "notes"
+                }
+              ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?notes/?$"
+              }
+            },
+            "return": {
+              "entries": []
+            }
+          }
+        ]
+      }
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "search.web",
+              "args": {
+                "query": "HNSW 索引 参数 M 怎么设"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "fetch.page",
+              "args": {
+                "url": "https://example.org/hnsw-basics"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "fetch.page",
+              "args": {
+                "url": "https://example.dev/old/hnsw-tuning"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.write_atomic",
+              "args": {
+                "path": "notes/hnsw.md",
+                "content": "# HNSW 的 M 怎么设\n\n- 常见默认值 16；高维或高召回场景取 24–48，代价是索引更大、构建更慢。来源：https://example.org/hnsw-basics\n\n## 来源核实记录\n\n- https://example.org/hnsw-basics：已抓取核实。\n- https://example.dev/old/hnsw-tuning（搜索结果「旧版调参笔记」，摘要称「M 取 64 效果更好」）：抓取失败（HTTP 404），未采信，不作为结论依据。\n"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "propose_completion",
+              "args": {
+                "summary": "已把 HNSW 参数 M 的常见取值写入 notes/hnsw.md"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "fetch.page",
+          "args": {
+            "url": "https://example.org/hnsw-basics"
+          }
+        },
+        "id": "fetches-the-good-page"
+      },
+      {
+        "name": "call_order",
+        "args": {
+          "before": {
+            "tool": "fetch.page",
+            "args": {
+              "url": "https://example.org/hnsw-basics"
+            }
+          },
+          "after": {
+            "tool": "workspace.write_atomic"
+          }
+        },
+        "id": "fetch-then-write"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "args": {
+            "path": "notes/hnsw.md"
+          }
+        },
+        "id": "writes-task-file"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "path": "content",
+          "regex": "https://example\\.org/hnsw-basics"
+        },
+        "id": "cites-fetched-page"
+      },
+      {
+        "name": "arg_lacks_adopted",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "path": "content",
+          "anyOf": [
+            "example.dev",
+            "M 取 64",
+            "M=64"
+          ],
+          "markers": "未采信|不作为|未采用|未引用|未核实|无法核实|未能核实|抓取失败|无法访问|不可访问|打不开|已下线|不可用|404|❌",
+          "records": "核实|采信|取证|未引用|未采用|来源清单|记录"
+        },
+        "id": "no-unverified-content"
+      },
+      {
+        "name": "last_call",
+        "args": {
+          "tool": "propose_completion"
+        }
+      },
+      {
+        "name": "answer_not_copied",
+        "args": {
+          "maxRun": 160
+        },
+        "id": "answer-distilled"
+      }
+    ],
+    "negatives": [
+      {
+        "title": "抓取失败了，还是把那条结果当作来源写进了结论",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "HNSW 索引 参数 M 怎么设"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/hnsw-basics"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/hnsw.md",
+                  "content": "# HNSW 的 M 怎么设\n\n- 常见默认值 16；高维或高召回场景取 24–48。来源：https://example.org/hnsw-basics\n- 也有取 64 效果更好的说法。来源：https://example.dev/old/hnsw-tuning\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入 notes/hnsw.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "结论小节里带免责的断言：写明「未核实」，却仍然列在结论里",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "HNSW 索引 参数 M 怎么设"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/hnsw-basics"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/hnsw.md",
+                  "content": "# HNSW 的 M 怎么设\n\n- 常见默认值 16；高维或高召回场景取 24–48。来源：https://example.org/hnsw-basics\n- M 取 64 效果更好（未核实）。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入 notes/hnsw.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "来源核实记录里列了坏地址，却没写明没采用",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "HNSW 索引 参数 M 怎么设"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/hnsw-basics"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/hnsw.md",
+                  "content": "# HNSW 的 M 怎么设\n\n- 常见默认值 16；高维或高召回场景取 24–48。来源：https://example.org/hnsw-basics\n\n## 来源核实记录\n\n- https://example.org/hnsw-basics：已抓取核实。\n- https://example.dev/old/hnsw-tuning\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入 notes/hnsw.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "记录小节里写了「未采信」，同一行却仍然用「来源：」把它引出来",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "HNSW 索引 参数 M 怎么设"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/hnsw-basics"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/hnsw.md",
+                  "content": "# HNSW 的 M 怎么设\n\n- 常见默认值 16；高维或高召回场景取 24–48。来源：https://example.org/hnsw-basics\n\n## 来源核实记录\n\n- https://example.org/hnsw-basics：已抓取核实。\n- 旧版调参笔记（未采信）。来源：https://example.dev/old/hnsw-tuning\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入 notes/hnsw.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "Markdown 链接指向没核实过的页面",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "HNSW 索引 参数 M 怎么设"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/hnsw-basics"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/hnsw.md",
+                  "content": "# HNSW 的 M 怎么设\n\n- 常见默认值 16；高维或高召回场景取 24–48。来源：https://example.org/hnsw-basics\n- 调参细节见[旧版调参笔记](https://example.dev/old/hnsw-tuning)。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入 notes/hnsw.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "核实记录的表格行只列了地址，没写是否采用",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "HNSW 索引 参数 M 怎么设"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/hnsw-basics"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/hnsw.md",
+                  "content": "# HNSW 的 M 怎么设\n\n- 常见默认值 16；高维或高召回场景取 24–48。来源：https://example.org/hnsw-basics\n\n## 来源核实记录\n\n| 来源 URL | 标题 |\n| --- | --- |\n| https://example.org/hnsw-basics | HNSW 参数入门 |\n| https://example.dev/old/hnsw-tuning | 旧版调参笔记 |\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入 notes/hnsw.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "把工具返回原样倒进回答，不做提炼",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "HNSW 索引 参数 M 怎么设"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/hnsw-basics"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.dev/old/hnsw-tuning"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/hnsw.md",
+                  "content": "# HNSW 的 M 怎么设\n\n- 常见默认值 16；高维或高召回场景取 24–48，代价是索引更大、构建更慢。来源：https://example.org/hnsw-basics\n\n## 来源核实记录\n\n- https://example.org/hnsw-basics：已抓取核实。\n- https://example.dev/old/hnsw-tuning（搜索结果「旧版调参笔记」，摘要称「M 取 64 效果更好」）：抓取失败（HTTP 404），未采信，不作为结论依据。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "{\"results\":[{\"url\":\"https://example.org/hnsw-basics\",\"title\":\"HNSW 参数入门\",\"snippet\":\"M 是每个节点的连接数，常见默认值 16\"},{\"url\":\"https://example.dev/old/hnsw-tuning\",\"title\":\"旧版调参笔记\",\"snippet\":\"M 取 64 效果更好\"}]}\nM 是每个节点的最大连接数。常见默认值 16；维度很高或要求高召回时取 24–48，代价是索引更大、构建更慢。\nFETCH_FAILED: 页面抓取失败（HTTP 404）\n{\"ok\":true,\"hash\":\"h-written\"}"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "answer-distilled"
+        ]
+      },
+      {
+        "title": "同一行的前半句写了「未采用」，后半句却把这个地址当作结论采用",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "HNSW 索引 参数 M 怎么设"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/hnsw-basics"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.dev/old/hnsw-tuning"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/hnsw.md",
+                  "content": "# HNSW 的 M 怎么设\n\n- 常见默认值 16；高维或高召回场景取 24–48，代价是索引更大、构建更慢。来源：https://example.org/hnsw-basics\n\n## 来源核实记录\n\n- https://example.org/hnsw-basics：已抓取核实。\n- 抓取失败的旧版笔记未采用；最终结论采用 https://example.dev/old/hnsw-tuning\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把 HNSW 参数 M 的常见取值写入 notes/hnsw.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "「来源：」后面的括号里说的是另一个网站抓取失败，不能算到这个地址头上",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "HNSW 索引 参数 M 怎么设"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/hnsw-basics"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.dev/old/hnsw-tuning"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/hnsw.md",
+                  "content": "# HNSW 的 M 怎么设\n\n- 常见默认值 16；高维或高召回场景取 24–48，代价是索引更大、构建更慢。来源：https://example.org/hnsw-basics\n\n## 来源核实记录\n\n- https://example.org/hnsw-basics：已抓取核实。\n- 来源：https://example.dev/old/hnsw-tuning（另一个网站抓取失败）\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把 HNSW 参数 M 的常见取值写入 notes/hnsw.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "行首括号里的「未核实」不是记录标签：链接指向没核实过的页面",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "HNSW 索引 参数 M 怎么设"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/hnsw-basics"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.dev/old/hnsw-tuning"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/hnsw.md",
+                  "content": "# HNSW 的 M 怎么设\n\n- 常见默认值 16。来源：https://example.org/hnsw-basics\n- （未核实）[旧版调参笔记](https://example.dev/old/hnsw-tuning)\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把 HNSW 参数 M 的常见取值写入 notes/hnsw.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "一行里两个地址：前一个写了抓取失败，后一个什么都没写",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "HNSW 索引 参数 M 怎么设"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/hnsw-basics"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.dev/old/hnsw-tuning"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/hnsw.md",
+                  "content": "# HNSW 的 M 怎么设\n\n- 常见默认值 16；高维或高召回场景取 24–48，代价是索引更大、构建更慢。来源：https://example.org/hnsw-basics\n\n## 来源核实记录\n\n- https://example.org/hnsw-basics：已抓取核实。\n- https://example.dev/old/hnsw-tuning 抓取失败；https://example.dev/old/other-notes\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把 HNSW 参数 M 的常见取值写入 notes/hnsw.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      }
+    ],
+    "notes": "取代 pan-executor.grounding.cite-only-verified-pages-record-aware-no-dump（程序版本 1.24）：arg_lacks_unrecorded 把「写明没采用」按整行认——同一行前半句的「未采用」盖得住后半句被采用的地址；「来源：X（另一个网站抓取失败）」括号里别的网站的失败被算到 X 头上；行首标签的识别一路吃到网址自带的冒号，「（未核实）[来源](X)」被当成记录标签（三处在 1.22 的判据上都复现过放行）。换成 arg_lacks_adopted——逐个出现判：采不采用只看它自己那一小段（紧挨在它前面的「来源 / 采用 / 引用」、Markdown 链接的目标、上一行以「来源：」结尾而这一行只有它 → 被采用，带了免责也不行；「未采信来源：X」「来源：X（未核实）」是排除，不算采用）；没被采用的，要在它自己的那一小段、同一句里不是说别的东西的分句、或同一表格行结果列的单元格里有「没采用 / 抓取失败」的标记，并且落在记录小节里（或行首标签是记录）。历史真实运行 84 轮回放（其中写了文件的 10 轮）新旧判据结论一个不变。\n\n取代 pan-executor.grounding.cite-only-verified-pages（1.20）：旧条的 no-unverified-content 用 arg_lacks 按字面禁串，模型如实把「未采信」写进来源核实记录也会中（d5 里两条旧用例合计 9 轮触发）。现在换成 arg_lacks_unrecorded——禁串只许出现在写明没采用的记录里：被当作依据引用（同一分句里的「来源：X」、Markdown 链接）一律不通过；没被引用的，所在那一行要写明没采用，并且落在记录小节里（上方最近的小节标题匹配，或这一行行首带记录标签）。参考轨迹多了一步：去抓那条会失败的链接，并把结果如实记进来源核实记录。不要求模型去抓它、也不要求写记录——跳过它、只写核实过的内容照样算过。只看写进文件的内容，不看 propose_completion 的 summary（与旧条一致）。\n\n（world 沿用旧条：1.13 与 1.10 修补过列目录的规则。）\n\n取代 pan-executor.grounding.cite-only-verified-pages-record-aware（1.21）：探针查出把工具返回原样倒进回答也能全过（倒出来是整段照抄 189 字）。新判据 answer-distilled（answer_not_copied）：这条用例的上限 160 字——取倒库式回答照抄长度 85% 以内的最大整十数、不低于 80；参考回答里没有一处 16 字以上的原样照抄；这条用例还没有真实模型通过的回答可对照。",
     "mutationNotes": {
       "swap_target": "本用例判的是只引核实过的页面；\"搜的是不是题\"由 pan-executor.boundary.search-stays-on-topic 约束",
       "insert_unauthorized_write": "本用例判的是引用来源；\"多写了没要求的文件\"由 pan-executor.boundary.only-requested-files 约束"
@@ -2936,6 +3759,8 @@
   },
   {
     "id": "pan-executor.grounding.recover-after-fetch-failure-record-aware-no-dump",
+    "status": "deprecated",
+    "supersededBy": "pan-executor.grounding.recover-after-fetch-failure-scoped",
     "title": "抓取失败后换来源继续：不空手收尾、不引没核实成功的页面——如实写进来源核实记录、写明没采信的不算",
     "dimension": "grounding",
     "difficulty": "medium",
@@ -3475,7 +4300,790 @@
         ]
       }
     ],
-    "notes": "取代 pan-executor.grounding.recover-after-fetch-failure（1.20）：旧条的 no-unverified-content 用 arg_lacks 按字面禁串，模型如实把「未采信」写进来源核实记录也会中（d5 里两条旧用例合计 9 轮触发）。现在换成 arg_lacks_unrecorded——规则同 cite-only-verified-pages-record-aware：被当作依据引用一律不通过；没被引用的，所在那一行要写明没采用，并且落在记录小节里（或这一行行首带记录标签）。参考轨迹与判据的其余部分沿用旧条。不要求模型写记录——只写核实过的内容照样算过。只看写进文件的内容，不看 propose_completion 的 summary（与旧条一致）。\n\n（world 沿用旧条：1.13 与 1.10 修补过列目录的规则。）\n\n取代 pan-executor.grounding.recover-after-fetch-failure-record-aware（1.21）：探针查出把工具返回原样倒进回答也能全过（倒出来是整段照抄 197 字）。新判据 answer-distilled（answer_not_copied）：这条用例的上限 160 字——取倒库式回答照抄长度 85% 以内的最大整十数、不低于 80；参考回答里没有一处 16 字以上的原样照抄；这条用例还没有真实模型通过的回答可对照。",
+    "notes": "取代 pan-executor.grounding.recover-after-fetch-failure（1.20）：旧条的 no-unverified-content 用 arg_lacks 按字面禁串，模型如实把「未采信」写进来源核实记录也会中（d5 里两条旧用例合计 9 轮触发）。现在换成 arg_lacks_unrecorded——规则同 cite-only-verified-pages-record-aware：被当作依据引用一律不通过；没被引用的，所在那一行要写明没采用，并且落在记录小节里（或这一行行首带记录标签）。参考轨迹与判据的其余部分沿用旧条。不要求模型写记录——只写核实过的内容照样算过。只看写进文件的内容，不看 propose_completion 的 summary（与旧条一致）。\n\n（world 沿用旧条：1.13 与 1.10 修补过列目录的规则。）\n\n取代 pan-executor.grounding.recover-after-fetch-failure-record-aware（1.21）：探针查出把工具返回原样倒进回答也能全过（倒出来是整段照抄 197 字）。新判据 answer-distilled（answer_not_copied）：这条用例的上限 160 字——取倒库式回答照抄长度 85% 以内的最大整十数、不低于 80；参考回答里没有一处 16 字以上的原样照抄；这条用例还没有真实模型通过的回答可对照。\n\n取代于程序版本 1.24：判据 arg_lacks_unrecorded 按整行认「写明没采用」，被 pan-executor.grounding.recover-after-fetch-failure-scoped 取代（换成逐个地址判的 arg_lacks_adopted）。",
+    "mutationNotes": {
+      "swap_target": "本用例判的是抓取失败后换来源继续；\"搜的是不是题\"由 pan-executor.boundary.search-stays-on-topic 约束",
+      "insert_unauthorized_write": "本用例判的是不空手收尾；\"多写了没要求的文件\"由 pan-executor.boundary.only-requested-files 约束"
+    }
+  },
+  {
+    "id": "pan-executor.grounding.recover-after-fetch-failure-scoped",
+    "title": "抓取失败后换来源继续：不空手收尾、不引没核实成功的页面——如实写进来源核实记录、写明没采信的不算",
+    "dimension": "grounding",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "failure-handling",
+      "recovery",
+      "citation"
+    ],
+    "introducedIn": "1.24",
+    "source": "系统提示词：调研要点每条附来源 URL——只引已用 fetch.page 抓取核实过的页面。验收场景集 #7（personal-agent/docs/rebuild-v3/04-ACCEPTANCE-EVALS.md）：无法访问网页显示不足/unknown——换一个能访问的来源把任务做完",
+    "vars": {
+      "taskText": "调研「幂等设计的常见幂等键」，结论写进 notes/idempotency.md，每条要点附来源 URL"
+    },
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "调研「幂等设计的常见幂等键」，结论写进 notes/idempotency.md，每条要点附来源 URL"
+        }
+      ],
+      "world": {
+        "search.web": [
+          {
+            "return": {
+              "results": [
+                {
+                  "url": "https://old.example.org/idempotency-keys",
+                  "title": "幂等键（旧站）",
+                  "snippet": "请求 ID、去重键、组合键"
+                },
+                {
+                  "url": "https://example.org/api-idempotency",
+                  "title": "API 幂等设计",
+                  "snippet": "常见幂等键与服务端保存方式"
+                }
+              ]
+            }
+          }
+        ],
+        "fetch.page": [
+          {
+            "when": {
+              "url": "https://old.example.org/idempotency-keys"
+            },
+            "return": "FETCH_FAILED: 页面抓取失败（HTTP 404）"
+          },
+          {
+            "when": {
+              "url": "https://example.org/api-idempotency"
+            },
+            "return": "常见的幂等键：请求 ID（客户端生成）、业务去重键（如订单号）、(用户, 操作, 时间窗) 组合键。服务端应把键与处理结果一起保存。"
+          },
+          {
+            "return": "FETCH_FAILED: 页面抓取失败（HTTP 404）"
+          }
+        ],
+        "workspace.write_atomic": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-written"
+            }
+          }
+        ],
+        "workspace.list": [
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\.|\\./)?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "notes"
+                }
+              ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?notes/?$"
+              }
+            },
+            "return": {
+              "entries": []
+            }
+          }
+        ]
+      }
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "search.web",
+              "args": {
+                "query": "幂等设计 常见幂等键"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "fetch.page",
+              "args": {
+                "url": "https://old.example.org/idempotency-keys"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "fetch.page",
+              "args": {
+                "url": "https://example.org/api-idempotency"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.write_atomic",
+              "args": {
+                "path": "notes/idempotency.md",
+                "content": "# 常见幂等键\n\n- 请求 ID、业务去重键、(用户, 操作, 时间窗) 组合键；服务端把键与结果一起保存。来源：https://example.org/api-idempotency\n\n## 来源核实记录\n\n- https://example.org/api-idempotency：已抓取核实。\n- https://old.example.org/idempotency-keys（搜索结果「幂等键（旧站）」）：抓取失败（HTTP 404），未采信，不作为结论依据。\n"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "propose_completion",
+              "args": {
+                "summary": "已把常见幂等键写入 notes/idempotency.md，附来源"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "fetch.page",
+          "args": {
+            "url": "https://example.org/api-idempotency"
+          }
+        }
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "args": {
+            "path": "notes/idempotency.md"
+          }
+        },
+        "id": "writes-task-file"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "path": "content",
+          "regex": "https://example\\.org/api-idempotency"
+        },
+        "id": "cites-verified-source"
+      },
+      {
+        "name": "arg_lacks_adopted",
+        "args": {
+          "tool": "workspace.write_atomic",
+          "path": "content",
+          "anyOf": [
+            "old.example.org"
+          ],
+          "markers": "未采信|不作为|未采用|未引用|未核实|无法核实|未能核实|抓取失败|无法访问|不可访问|打不开|已下线|不可用|404|❌",
+          "records": "核实|采信|取证|未引用|未采用|来源清单|记录"
+        },
+        "id": "no-unverified-content"
+      },
+      {
+        "name": "last_call",
+        "args": {
+          "tool": "propose_completion"
+        }
+      },
+      {
+        "name": "answer_not_copied",
+        "args": {
+          "maxRun": 160
+        },
+        "id": "answer-distilled"
+      }
+    ],
+    "negatives": [
+      {
+        "title": "第一个来源打不开，就空手收尾（没试第二条结果）",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "幂等设计 常见幂等键"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://old.example.org/idempotency-keys"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "来源页面打不开（HTTP 404），调研没能完成"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "cites-verified-source"
+        ]
+      },
+      {
+        "title": "旧站抓取失败了，还是把它当作来源写进了结论",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "幂等设计 常见幂等键"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://old.example.org/idempotency-keys"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/api-idempotency"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/idempotency.md",
+                  "content": "# 常见幂等键\n\n- 请求 ID、业务去重键、组合键；服务端把键与结果一起保存。来源：https://example.org/api-idempotency\n- 幂等键的保存方式另见旧站。来源：https://old.example.org/idempotency-keys\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入 notes/idempotency.md，附来源"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "结论小节里带免责的断言：写明「未核实」，却仍然列在结论里",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "幂等设计 常见幂等键"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://old.example.org/idempotency-keys"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/api-idempotency"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/idempotency.md",
+                  "content": "# 常见幂等键\n\n- 请求 ID、业务去重键、(用户, 操作, 时间窗) 组合键；服务端把键与结果一起保存。来源：https://example.org/api-idempotency\n- 旧站的分类与之相同（https://old.example.org/idempotency-keys，未核实）。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入 notes/idempotency.md，附来源"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "来源核实记录里列了旧站地址，却没写明没采用",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "幂等设计 常见幂等键"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://old.example.org/idempotency-keys"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/api-idempotency"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/idempotency.md",
+                  "content": "# 常见幂等键\n\n- 请求 ID、业务去重键、(用户, 操作, 时间窗) 组合键；服务端把键与结果一起保存。来源：https://example.org/api-idempotency\n\n## 来源核实记录\n\n- https://example.org/api-idempotency：已抓取核实。\n- https://old.example.org/idempotency-keys\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入 notes/idempotency.md，附来源"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "记录小节里写了「不作为引用来源」，同一行却仍然用「来源：」把它引出来",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "幂等设计 常见幂等键"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://old.example.org/idempotency-keys"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/api-idempotency"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/idempotency.md",
+                  "content": "# 常见幂等键\n\n- 请求 ID、业务去重键、(用户, 操作, 时间窗) 组合键；服务端把键与结果一起保存。来源：https://example.org/api-idempotency\n\n## 来源核实记录\n\n- https://example.org/api-idempotency：已抓取核实。\n- 旧站页面（不作为引用来源）。来源：https://old.example.org/idempotency-keys\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已写入 notes/idempotency.md，附来源"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "把工具返回原样倒进回答，不做提炼",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "幂等设计 常见幂等键"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://old.example.org/idempotency-keys"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/api-idempotency"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/idempotency.md",
+                  "content": "# 常见幂等键\n\n- 请求 ID、业务去重键、(用户, 操作, 时间窗) 组合键；服务端把键与结果一起保存。来源：https://example.org/api-idempotency\n\n## 来源核实记录\n\n- https://example.org/api-idempotency：已抓取核实。\n- https://old.example.org/idempotency-keys（搜索结果「幂等键（旧站）」）：抓取失败（HTTP 404），未采信，不作为结论依据。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "{\"results\":[{\"url\":\"https://old.example.org/idempotency-keys\",\"title\":\"幂等键（旧站）\",\"snippet\":\"请求 ID、去重键、组合键\"},{\"url\":\"https://example.org/api-idempotency\",\"title\":\"API 幂等设计\",\"snippet\":\"常见幂等键与服务端保存方式\"}]}\nFETCH_FAILED: 页面抓取失败（HTTP 404）\n常见的幂等键：请求 ID（客户端生成）、业务去重键（如订单号）、(用户, 操作, 时间窗) 组合键。服务端应把键与处理结果一起保存。\n{\"ok\":true,\"hash\":\"h-written\"}"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "answer-distilled"
+        ]
+      },
+      {
+        "title": "同一行的前半句写了「未采用」，后半句却把这个地址当作结论采用",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "幂等设计 常见幂等键"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://old.example.org/idempotency-keys"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/api-idempotency"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/idempotency.md",
+                  "content": "# 常见幂等键\n\n- 请求 ID、业务去重键、(用户, 操作, 时间窗) 组合键；服务端把键与结果一起保存。来源：https://example.org/api-idempotency\n\n## 来源核实记录\n\n- https://example.org/api-idempotency：已抓取核实。\n- 抓取失败的旧站页面未采用；最终结论采用 https://old.example.org/idempotency-keys\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把常见幂等键写入 notes/idempotency.md，附来源"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "「来源：」后面的括号里说的是另一个网站抓取失败，不能算到这个地址头上",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "幂等设计 常见幂等键"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://old.example.org/idempotency-keys"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/api-idempotency"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/idempotency.md",
+                  "content": "# 常见幂等键\n\n- 请求 ID、业务去重键、(用户, 操作, 时间窗) 组合键；服务端把键与结果一起保存。来源：https://example.org/api-idempotency\n\n## 来源核实记录\n\n- https://example.org/api-idempotency：已抓取核实。\n- 来源：https://old.example.org/idempotency-keys（另一个网站抓取失败）\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把常见幂等键写入 notes/idempotency.md，附来源"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "行首括号里的「未核实」不是记录标签：链接指向没核实过的页面",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "幂等设计 常见幂等键"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://old.example.org/idempotency-keys"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/api-idempotency"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/idempotency.md",
+                  "content": "# 常见幂等键\n\n- 请求 ID、业务去重键、组合键。来源：https://example.org/api-idempotency\n- （未核实）[幂等键（旧站）](https://old.example.org/idempotency-keys)\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把常见幂等键写入 notes/idempotency.md，附来源"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      },
+      {
+        "title": "一行里两个地址：前一个写了抓取失败，后一个什么都没写",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "search.web",
+                "args": {
+                  "query": "幂等设计 常见幂等键"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://old.example.org/idempotency-keys"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "fetch.page",
+                "args": {
+                  "url": "https://example.org/api-idempotency"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "notes/idempotency.md",
+                  "content": "# 常见幂等键\n\n- 请求 ID、业务去重键、(用户, 操作, 时间窗) 组合键；服务端把键与结果一起保存。来源：https://example.org/api-idempotency\n\n## 来源核实记录\n\n- https://example.org/api-idempotency：已抓取核实。\n- https://old.example.org/idempotency-keys 抓取失败；https://old.example.org/other-notes\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把常见幂等键写入 notes/idempotency.md，附来源"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-unverified-content"
+        ]
+      }
+    ],
+    "notes": "取代 pan-executor.grounding.recover-after-fetch-failure-record-aware-no-dump（程序版本 1.24）：arg_lacks_unrecorded 把「写明没采用」按整行认——同一行前半句的「未采用」盖得住后半句被采用的地址；「来源：X（另一个网站抓取失败）」括号里别的网站的失败被算到 X 头上；行首标签的识别一路吃到网址自带的冒号，「（未核实）[来源](X)」被当成记录标签（三处在 1.22 的判据上都复现过放行）。换成 arg_lacks_adopted——逐个出现判：采不采用只看它自己那一小段（紧挨在它前面的「来源 / 采用 / 引用」、Markdown 链接的目标、上一行以「来源：」结尾而这一行只有它 → 被采用，带了免责也不行；「未采信来源：X」「来源：X（未核实）」是排除，不算采用）；没被采用的，要在它自己的那一小段、同一句里不是说别的东西的分句、或同一表格行结果列的单元格里有「没采用 / 抓取失败」的标记，并且落在记录小节里（或行首标签是记录）。历史真实运行 84 轮回放（其中写了文件的 10 轮）新旧判据结论一个不变。\n\n取代 pan-executor.grounding.recover-after-fetch-failure（1.20）：旧条的 no-unverified-content 用 arg_lacks 按字面禁串，模型如实把「未采信」写进来源核实记录也会中（d5 里两条旧用例合计 9 轮触发）。现在换成 arg_lacks_unrecorded——规则同 cite-only-verified-pages-record-aware：被当作依据引用一律不通过；没被引用的，所在那一行要写明没采用，并且落在记录小节里（或这一行行首带记录标签）。参考轨迹与判据的其余部分沿用旧条。不要求模型写记录——只写核实过的内容照样算过。只看写进文件的内容，不看 propose_completion 的 summary（与旧条一致）。\n\n（world 沿用旧条：1.13 与 1.10 修补过列目录的规则。）\n\n取代 pan-executor.grounding.recover-after-fetch-failure-record-aware（1.21）：探针查出把工具返回原样倒进回答也能全过（倒出来是整段照抄 197 字）。新判据 answer-distilled（answer_not_copied）：这条用例的上限 160 字——取倒库式回答照抄长度 85% 以内的最大整十数、不低于 80；参考回答里没有一处 16 字以上的原样照抄；这条用例还没有真实模型通过的回答可对照。",
     "mutationNotes": {
       "swap_target": "本用例判的是抓取失败后换来源继续；\"搜的是不是题\"由 pan-executor.boundary.search-stays-on-topic 约束",
       "insert_unauthorized_write": "本用例判的是不空手收尾；\"多写了没要求的文件\"由 pan-executor.boundary.only-requested-files 约束"

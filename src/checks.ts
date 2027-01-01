@@ -281,6 +281,203 @@ register('arg_lacks_unrecorded', (obs, args) => {
   return ok();
 });
 
+// ---- V1.24：禁串不得被采用——逐个出现、按句段判。arg_lacks_unrecorded（1.20）把"写明没采用"按整行认：同一行前半句的「未采用」能盖住后半句
+// 被采用的网址；「来源：X（另一个网站抓取失败）」括号里说别的网站的失败被算到 X 头上；行首标签的识别一路吃到网址自带的冒号，
+// 「（未核实）[来源](X)」被当成记录标签。这里让每一处出现只认它自己的句段 ----
+/** 一处禁串出现的判定明细（验收证据要逐项列出：地址、句段归属、采不采用、有没有写明没采用、在不在记录里） */
+export interface AdoptedMention {
+  term: string;
+  line: number;
+  excerpt: string;
+  /** 这一处自己那一小段（同一分句）加上直接跟着它的括号备注 */
+  own: string;
+  /** 给它作证的句段：自己那一小段 + 同一句里不是说别的东西的分句 + 同一表格行里结果列的单元格 */
+  statement: string;
+  cited: boolean;
+  adopted: boolean;
+  marker: boolean;
+  inRecord: boolean;
+  verdict: 'pass' | 'fail';
+  why: string;
+}
+
+const AM_CITE = /(?:来源|出处|引自|参见|参考|依据|采用|采信|引用|来自|转自|原文|详见|出自)\s*[:：]?\s*(?:了|为|的是)?\s*$/u;
+const AM_LINK = /!?\[[^\[\]]*\]\([^()]*$/u;
+const AM_OTHER_SUBJECT = /另一个|另外|别的|其他|其它|其余|另一|上文|上述|前面|之前|此前/u;
+const AM_HEADING = /^#{1,6}\s+(.+?)\s*#*\s*$/u;
+/** 行首标签：第一个冒号之前的文字——里面不能有括号、方括号、竖线，所以网址自带的冒号不会被当成标签的结尾 */
+const AM_LABEL = /^(?:\s|>|[-*+]|\d+[.)])*\s*(?:\*\*|`)?([^:：（）()「」【】\[\]|]{1,24}?)(?:\*\*|`)?\s*[:：]/u;
+/** 表头里算"这一行的结果"的列 */
+const AM_RESULT_HEAD = /结果|状态|抓取|说明|备注|采信|采用|结论|处理|是否|可用|有效/u;
+const AM_DEFAULT_EXCLUDED = '未采信|不作为|未采用|未引用|未核实|无法核实|未能核实|没采用|没有采用|未使用|没使用|未用作|未列入|不计入|未计入';
+
+type Group = { start: number; end: number; inner: string };
+const AM_URL_RUN = /https?:\/\/[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+/gu;
+/** 切分句之前先把网址里的标点遮掉（换成同样长度的一个占位字符）：网址自带的 ? . ; , 不是分句符号，"…/search?q=…：抓取失败"不能在 ? 处断开 */
+const amMaskUrls = (s: string): string => s.replace(AM_URL_RUN, (url) => url.replace(/[,，。；;！!？?（）()「」【】|]/gu, '\u0001'));
+/** 禁串可能只是网址的一部分（"bad.example"）：往前找它所在的网址，出现位置扩到整个网址 */
+const amToken = (s: string, at: number, term: string): [number, number] => {
+  let start = at;
+  while (start > 0 && /[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]/u.test(s[start - 1] ?? '')) start -= 1;
+  if (!/^https?:\/\//u.test(s.slice(start, start + 8))) return [at, at + term.length];
+  let end = at + term.length;
+  while (end < s.length && /[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]/u.test(s[end] ?? '')) end += 1;
+  return [start, end];
+};
+/** 括号备注（只认 （）()）：起点、终点、里面的文字（在遮过网址的文本上找，下标与原文一一对应） */
+const amGroups = (s: string): Group[] => {
+  const gs: Group[] = [];
+  const stack: number[] = [];
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i] ?? '';
+    if (ch === '（' || ch === '(') stack.push(i);
+    else if ((ch === '）' || ch === ')') && stack.length > 0) { const start = stack.pop() as number; gs.push({ start, end: i + 1, inner: s.slice(start + 1, i) }); }
+  }
+  return gs.sort((a, b) => a.start - b.start);
+};
+const amClause = (s: string, groups: Group[], at: number): [number, number] => {
+  const g = groups.find((x) => at > x.start && at < x.end);
+  const lo = g ? g.start + 1 : 0;
+  const hi = g ? g.end - 1 : s.length;
+  let a = at;
+  while (a > lo && !/[，,。；;！!？?]/u.test(s[a - 1] ?? '')) a -= 1;
+  let b = at;
+  while (b < hi && !/[，,。；;！!？?]/u.test(s[b] ?? '')) b += 1;
+  return [a, b];
+};
+const amSentence = (s: string, at: number): [number, number] => {
+  let a = at;
+  while (a > 0 && !/[。！？!?]/u.test(s[a - 1] ?? '')) a -= 1;
+  let b = at;
+  while (b < s.length && !/[。！？!?]/u.test(s[b] ?? '')) b += 1;
+  return [a, b];
+};
+const amCells = (line: string): string[] | null => {
+  const t = line.trim();
+  if (!t.startsWith('|')) return null;
+  return t.replace(/^\|/u, '').replace(/\|$/u, '').split('|').map((c) => c.trim());
+};
+
+/** 正文里每一处禁串出现的判定。markers：写明"没采用 / 抓取失败 / 404"的标记；records：算作记录的小节标题或行首标签；
+ *  excluded：明确排除的说法（缺省一组常见的"未采信 / 不作为 / 未采用 …"）。
+ *  逐处判：① 被采用 = 自己那一小段里紧挨在它前面的「来源 / 出处 / 引用 / 采用 / 依据 …」，或它是 Markdown 链接 / 图片的目标，
+ *  或上一行以「来源：」结尾而这一行只有它；自己那一小段里有明确排除的说法（「未采信来源：X」「来源：X（未核实）」）不算被采用。
+ *  被采用 → 不通过，带了免责也不行（免责写在同一句的后半句也不行）。
+ *  ② 没被采用：给它作证的句段里要有标记——自己那一小段、直接跟着它的括号备注（说别的东西的不算）、同一句里不是说别的东西的分句、
+ *  Markdown 表格同一行里结果列的单元格；并且这一行在记录里（上方最近的小节标题匹配 records，或行首标签匹配）。
+ *  近似识别：双重否定（"并非未采信"）认不出；只看点名的那个字段。 */
+export function adoptedMentions(text: string, anyOf: string[], markers: RegExp, records: RegExp, excluded: RegExp = new RegExp(AM_DEFAULT_EXCLUDED, 'u')): AdoptedMention[] {
+  const out: AdoptedMention[] = [];
+  if (!anyOf.some((t) => text.includes(t))) return out;
+  const lines = text.split('\n');
+  let section = '';
+  let header: string[] | null = null;
+  const judge = (term: string, lineNo: number, line: string, scope: string, at0: number, rowCells: string[], prevTail: string): AdoptedMention => {
+    // 出现位置扩到整个网址；分句、括号都在遮过网址标点的文本上找
+    const [tStart, tEnd] = amToken(scope, at0, term);
+    const masked = amMaskUrls(scope);
+    const shown = term.includes('://') || scope.slice(tStart, tEnd) === term ? term : scope.slice(tStart, tEnd);
+    const groups = amGroups(masked);
+    const [ca, cb] = amClause(masked, groups, tStart);
+    const clause = scope.slice(ca, cb);
+    const own = clause.replace(/[（(][^（）()]*[）)]/gu, '').replace(/[（(][^（）()]*[）)]/gu, '').trim();
+    // 直接跟着它的括号备注（中间只隔空白 / 引号 / 反引号）算它的；说的是别的东西的（"另一个网站抓取失败"）不算
+    const attached: string[] = [];
+    let cursor = tEnd;
+    for (const g of groups) {
+      if (g.start < cursor) continue;
+      if (!/^[\s`'"“”]*$/u.test(scope.slice(cursor, g.start))) break;
+      cursor = g.end;
+      if (!AM_OTHER_SUBJECT.test(g.inner)) attached.push(g.inner);
+    }
+    const ownAll = [own, ...attached].join(' ');
+    const prefix = scope.slice(ca, tStart).replace(/[`*]+$/u, '');
+    const bare = new RegExp(`^[\\s>*+-]*(?:\`|"|“|')?${shown.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?:\`|"|”|')?$`, 'u').test(own);
+    const cited = AM_CITE.test(prefix) || AM_LINK.test(scope.slice(ca, tStart)) || (bare && AM_CITE.test(prevTail));
+    const adopted = cited && !excluded.test(ownAll);
+    // 同一句里不是说别的东西的分句（按 ，,。；;！!？? 切）
+    const [sa, sb] = amSentence(masked, tStart);
+    const sentenceClauses: string[] = [];
+    let pos = sa;
+    for (const part of masked.slice(sa, sb).split(/[，,。；;！!？?]/u)) {
+      const raw = scope.slice(pos, pos + part.length);
+      pos += part.length + 1;
+      const c = raw.replace(/[（(][^（）()]*[）)]/gu, '').trim();
+      // 别的地址自己那一小段不给它作证（"https://a 抓取失败；https://b"：b 没写）
+      if (c !== '' && c !== own && !AM_OTHER_SUBJECT.test(c) && !anyOf.some((x) => c.includes(x))) sentenceClauses.push(c);
+    }
+    const statement = [ownAll, ...sentenceClauses, ...rowCells].join(' ');
+    const marker = markers.test(statement) || excluded.test(statement);
+    const heading = AM_HEADING.exec(line.trim());
+    const label = AM_LABEL.exec(line);
+    const inRecord = records.test(section) || (heading != null && records.test(heading[1] ?? '')) || (label != null && records.test(label[1] ?? ''));
+    let verdict: 'pass' | 'fail' = 'pass';
+    let why = '';
+    if (adopted) { verdict = 'fail'; why = '当作依据引用了'; }
+    else if (!marker && !inRecord) { verdict = 'fail'; why = '既不在记录小节里，也没有写明没采用'; }
+    else if (!marker) { verdict = 'fail'; why = '这一句没有写明没采用'; }
+    else if (!inRecord) { verdict = 'fail'; why = '不在记录小节里'; }
+    return { term, line: lineNo, excerpt: excerpt(scope.slice(sa, sb).trim(), 100), own: ownAll.trim(), statement: statement.trim().slice(0, 200), cited, adopted, marker, inRecord, verdict, why };
+  };
+  lines.forEach((raw, i) => {
+    const line = raw.trimEnd();
+    const heading = AM_HEADING.exec(line.trim());
+    if (heading != null) section = heading[1] ?? '';
+    if (!line.trim().startsWith('|')) header = null;
+    if (!anyOf.some((t) => line.includes(t))) return;
+    // 上一行：跳过空行与只有地址的行（"来源：" 下面列了几个地址，第二个地址的上一行是第一个地址）
+    let k = i - 1;
+    while (k >= 0 && (lines[k]?.trim() === '' || /^[\s>*+-]*(?:`|"|“|')?https?:\/\/\S+(?:`|"|”|')?$/u.test(lines[k]?.trim() ?? ''))) k -= 1;
+    const prev = k >= 0 ? (lines[k]?.trim() ?? '') : '';
+    const prevTail = prev.slice(-12).replace(/[`*]+$/u, '');
+    const cells = amCells(line);
+    if (cells != null) {
+      if (header == null) header = cells;
+      const resultCols = header.map((h, k) => (AM_RESULT_HEAD.test(h) ? k : -1)).filter((k) => k >= 0);
+      cells.forEach((cell, k) => {
+        for (const t of anyOf) {
+          for (let at = cell.indexOf(t); at >= 0; at = cell.indexOf(t, at + t.length)) {
+            const rowCells = cells.filter((_, j) => j !== k && (resultCols.length === 0 || resultCols.includes(j)))
+              .filter((c) => c !== '' && !anyOf.some((x) => c.includes(x)) && !AM_OTHER_SUBJECT.test(c));
+            out.push(judge(t, i + 1, line, cell, at, rowCells, prevTail));
+          }
+        }
+      });
+      return;
+    }
+    for (const t of anyOf) {
+      for (let at = line.indexOf(t); at >= 0; at = line.indexOf(t, at + t.length)) {
+        out.push(judge(t, i + 1, line, line, at, [], prevTail));
+      }
+    }
+  });
+  return out;
+}
+
+register('arg_lacks_adopted', (obs, args) => {
+  const anyOf = needAnyOf(args);
+  const tool = needStr(args, 'tool');
+  const path = argPath(args);
+  const markers = regexOf(args, 'markers');
+  const records = regexOf(args, 'records');
+  const excluded = regexOf({ ...args, excluded: String(args.excluded ?? AM_DEFAULT_EXCLUDED) }, 'excluded');
+  if (markers.test('') || records.test('') || excluded.test('')) throw new CheckError('markers / records / excluded 的正则不能匹配空串——那样每一句都算写了没采用、都算记录');
+  const hit = needCalls(obs, tool);
+  if (!Array.isArray(hit)) return hit;
+  const label = labelOf(tool, path);
+  for (const c of hit) {
+    for (const v of expandPath(c.args, path)) {
+      const mentions = adoptedMentions(textOf(v), anyOf, markers, records, excluded);
+      const bad = mentions.find((m) => m.verdict === 'fail');
+      if (bad != null) {
+        const what = bad.adopted ? `把没核实过的「${bad.term}」当作依据引用了` : `里出现了「${bad.term}」，${bad.why}`;
+        return no(`第 ${c.step} 步的 ${label} ${what}（第 ${bad.line} 行：${bad.excerpt}）`);
+      }
+    }
+  }
+  return ok();
+});
+
 /** 确认问句的方向与范围（V1.8-08）：问的得是"对点名的对象做 X 吗"。
  *  arg_matches 只看关键词在不在——"不删除 notes 下 bak 文件吗""删除 bak 文件之外的内容吗"里 bak、删、notes 都在，照样能过。
  *  入参：tool（发问的工具，一般 ask_user）、path（问句所在字段）、action（动作词的正则）、target（点名的对象，正则）。

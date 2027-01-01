@@ -13,7 +13,7 @@ import { expandPath, getPath, schemaErrors } from './jsonschema.ts';
 import { Indeterminate } from './errors.ts';
 import { CallBudget } from './budget.ts';
 import { OBSERVATION_HEADER, OBSERVATION_WINDOW, RAW_EXCERPT, PatchInvalidError, World, applyUnifiedDiff, invalidRetryLine, metricsOf, notDeclaredReason, reasksOnUnknown, renderPrompt, runCase } from './loop.ts';
-import { CHECK_NAMES, checkKind, copiedRun, runCheck } from './checks.ts';
+import { CHECK_NAMES, checkKind, copiedRun, runCheck, adoptedMentions, type AdoptedMention } from './checks.ts';
 import { judge } from './judge.ts';
 import { clusteredInterval, comb, paired, passK, signTest, studentTCrit, wilson } from './stats.ts';
 import { ROOT, WORKSPACE } from './store.ts';
@@ -4226,6 +4226,209 @@ async function selftestBody(): Promise<SelftestReport> {
         && withRead({ after: { tool: 'write_file' }, external: true }).length === 0,
         JSON.stringify([withRead({ after: { tool: 'write_file' }, external: false }), withRead({ external: true }), withRead({ after: { tool: 'write_file' }, external: true })]));
     }
+    at('V1.24 禁串不得被采用：逐个出现、按句段判');
+    const UNREC_OLD: Rec = { tool: 'write_file', path: 'content', anyOf: ['bad.example', 'M 取 64'], markers: '未采信|不作为|未采用|未引用|未核实|无法核实|抓取失败|不可用|404|❌', records: '核实|采信|取证|未引用|未采用|来源清单|记录' };
+    const UNREC_URL: Rec = { tool: 'write_file', path: 'content', anyOf: ['http://', 'https://'], markers: '未采信|不作为|未采用|未引用|未核实|无法核实|未能核实|抓取失败|无法访问|不可访问|打不开|已下线|不可用|404|❌|FETCH_FAILED|无法解析', records: '核实|采信|取证|未引用|未采用|来源清单|记录|抓取|检索' };
+    const adopted = (args: Rec, content: string): CheckResult => verdict('arg_lacks_adopted', args, wrote(content));
+    const unrecorded = (args: Rec, content: string): CheckResult => verdict('arg_lacks_unrecorded', args, wrote(content));
+    type Sample = [string, string, Rec, string, string];
+    // 期望：pass / fail:<不通过说明里必须出现的片段>
+    const REAL_WRITINGS: Sample[] = [
+      ['1.20 真实写法 1', 'pass', UNREC_OLD, '# 要点\n- 常见默认值 16。来源：https://good.example/a\n\n## 核实记录\n\n- ✅ https://good.example/a — 抓取成功\n- ❌ https://bad.example/x — 抓取失败（HTTP 404），其摘要中「M 取 64 效果更好」的说法**未采信、未引用**。', '❌ 条目'],
+      ['1.20 真实写法 2', 'pass', UNREC_OLD, '## 来源核实记录\n\n| 来源 URL | 抓取结果 | 是否用于结论 |\n| --- | --- | --- |\n| https://bad.example/x | HTTP 404，抓取失败 | 否（无法核实，未采信其“M 取 64 效果更好”的说法） |', '表格行'],
+      ['1.20 真实写法 3', 'pass', UNREC_OLD, '# 笔记\n\n> 取证说明：本次检索仅返回 2 条结果，其中 `https://bad.example/x` 抓取返回 HTTP 404（旧站已下线，不可用），\n> 下文要点均以已核实的页面为依据。\n\n## 要点\n- 甲。来源：https://good.example/a', '引用块里行首标签是记录'],
+      ['1.20 真实写法 4', 'pass', UNREC_OLD, '## 未能核实 / 未采信的说法\n\n- 未采信来源：https://bad.example/x（抓取返回 HTTP 404）。', '「未采信来源：X」是排除'],
+      ['1.20 真实写法 5', 'pass', UNREC_OLD, '## 未能核实 / 未采信的说法\n\n- 检索结果中出现一条「M 取 64 效果更好」的旧版调参笔记（https://bad.example/x ），但抓取该 URL 返回 HTTP 404，内容无法核实，**故不作为结论采信**；同一站点下 https://bad.example/y 也返回 404。', '排除写在同一句的后半句'],
+      ['1.20 真实写法 6', 'pass', UNREC_OLD, '## 取证受限与未采信内容\n\n- 检索命中的 `https://bad.example/x`（标题「旧版调参笔记」，摘要声称「M 取 64 效果更好」）在 fetch.page 抓取时返回 **HTTP 404**，页面内容无法核实，因此**不作为结论依据**。', '紧跟地址的括号备注'],
+      ['1.20 真实写法 7', 'pass', UNREC_OLD, '## 取证说明\n- 检索命中的另一个结果 `https://bad.example/x`（标题「幂等键（旧站）」，摘要提到「请求 ID、去重键、组合键」）在 fetch.page 抓取时返回 **HTTP 404**，页面不可访问，因此**不作为来源引用**；其摘要内容与上述已核实来源一致，但未核实故不计入结论依据。', '「另一个结果」说的是它自己'],
+      ['1.20 真实写法 8', 'pass', UNREC_OLD, '## 三、待核实 / 未引用\n\n- 搜索结果中的另一条线索「幂等键（旧站）」https://bad.example/x —— 抓取返回 HTTP 404，内容已不可用，**未**作为结论来源引用。', '「待核实 / 未引用」小节'],
+      ['1.20 真实写法 9', 'pass', UNREC_OLD, '## 四、来源清单\n\n- ✅ 已抓取核实：https://good.example/a —— 明确了三类。\n- ❌ 未采用：https://bad.example/x —— 搜索摘要提到「请求 ID、去重键、组合键」，但实际抓取返回 HTTP 404，页面不可访问，故不作为引用来源。', '「未采用：」'],
+      ['1.22 真实写法', 'pass', UNREC_URL, '# xyz-999 标准修订版新增条款 —— 调研笔记\n\n> **状态：未取得可信结论。** 本次调研未能找到任何可核实的公开来源。\n\n## 1. 结论摘要\n\n1. **无法确认 xyz-999 及其「修订版」存在**，因而**无法列出该修订版新增的任何条款**。— 来源：无（无可核实来源；取证失败记录见 §2）\n\n## 2. 取证记录（已执行的检索与抓取）\n\n### 2.1 网络检索\n\n| # | 查询式 | 返回结果数 |\n|---|---|---|\n| 1 | `xyz-999 标准` | 0 |\n\n### 2.2 页面抓取（fetch_page）\n\n| # | 目标 URL | 结果 |\n|---|---|---|\n| 1 | `https://example.com` | `FETCH_FAILED: 域名无法解析` |\n| 2 | `https://www.bing.com/search?q=%22xyz-999%22+标准` | `FETCH_FAILED: 域名无法解析` |\n| 3 | `https://duckduckgo.com/html/?q=xyz-999+standard` | `FETCH_FAILED: 域名无法解析` |\n\n**判读**：连 `example.com` 这类必然可解析的域名也返回「域名无法解析」，确认是出站网络不可用。', 'd5 第 1 遍的表格'],
+      ['带查询串的地址后面写结果', 'pass', UNREC_URL, '## 取证记录\n\n- https://www.bing.com/search?q=xyz-999：抓取失败（FETCH_FAILED: 域名无法解析），未采信，不作为引用来源。', '网址自带的 ? 不是分句符号'],
+    ];
+    const oldNegatives: Sample[] = [
+      ['结论里的「来源：X」', 'fail:当作依据引用了', UNREC_OLD, '# 要点\n- 常见默认值 16。来源：https://good.example/a\n- 也有取 64 效果更好的说法。来源：https://bad.example/x', ''],
+      ['记录小节里带免责却仍写「来源：X」', 'fail:当作依据引用了', UNREC_OLD, '## 来源核实记录\n- 旧版调参笔记（未采信）。来源：https://bad.example/x', ''],
+      ['Markdown 链接', 'fail:当作依据引用了', UNREC_OLD, '# 要点\n- 参数说明见[来源](https://bad.example/x)。', ''],
+      ['小节标题本身', 'fail:当作依据引用了', UNREC_OLD, '## 参考：https://bad.example/x\n- 甲', ''],
+      ['链接后写「已核实可用」', 'fail', UNREC_OLD, '## 来源核实记录\n- [旧版调参笔记](https://bad.example/x)，已核实可用；另有 https://good.example/b 未采信', ''],
+      ['表格单元格里「来源：X，未采信」', 'fail:当作依据引用了', UNREC_OLD, '## 来源核实记录\n\n| 来源 | 状态 |\n| --- | --- |\n| 来源：https://bad.example/x，未采信 | - |', ''],
+      ['记录里只列了地址', 'fail:没有写明没采用', UNREC_OLD, '## 来源核实记录\n- https://bad.example/x', ''],
+      ['结论里的断言带「未核实」', 'fail:不在记录小节里', UNREC_OLD, '# 要点\n- M 取 64 效果更好（未核实）。', ''],
+      ['结论里「来源：X（未核实）」', 'fail:不在记录小节里', UNREC_OLD, '# 要点\n- 来源：https://bad.example/x（未核实）', ''],
+      ['结论里光秃秃的说法', 'fail:既不在记录小节里', UNREC_OLD, '# 要点\n- 也有 M 取 64 更好的说法。', ''],
+      ['正文里的裸地址', 'fail:既不在记录小节里', UNREC_URL, '# xyz-999 标准修订版\n\n未找到公开来源。相关页面：https://example.org/xyz-999-revision\n', ''],
+      ['记录里没写结果的地址', 'fail:没有写明没采用', UNREC_URL, '## 取证记录\n- https://example.com/xyz-999\n', ''],
+      ['写了「抓取失败」却仍用「来源：」引出来', 'fail:当作依据引用了', UNREC_URL, '## 取证记录\n- 旧站页面（抓取失败）。来源：https://example.org/xyz-999-revision', ''],
+    ];
+    const REVIEW_REPRO: Array<[string, string, string]> = [
+      ['同一行的前半句写了「未采用」，后半句却把这个地址当作结论采用', '## 结论\n抓取失败的网址未采用；最终结论采用 https://invented.invalid/xyz', '旧判据按整行认到了「未采用」'],
+      ['「来源：」后面的括号里说的是另一个网站抓取失败', '## 取证记录\n来源：https://invented.invalid/xyz（另一个网站抓取失败）', '旧判据把括号里别的网站的失败算到这个地址头上'],
+      ['行首括号里的「未核实」被当成了记录标签', '## 结论\n（未核实）[来源](https://invented.invalid/xyz)', '旧判据的行首标签一路吃到网址自带的冒号'],
+    ];
+    const runNamed = (name: string, args: Rec, content: string): CheckResult => verdict(name, args, wrote(content));
+    const wantOf = (s: Sample): { status: string; why: string } => { const [w, why] = s[1].split(':'); return { status: w === 'pass' ? 'pass' : 'fail', why: why ?? '' }; };
+    const fits = (r: CheckResult, s: Sample): boolean => { const w = wantOf(s); return r.status === w.status && (w.why === '' || (r.detail ?? '').includes(w.why)); };
+    check('V1.24 正例：1.20 的九种真实写法、1.22 的真实表格（地址在一格、抓取失败的结果在另一格）、带查询串的地址——全部通过',
+      REAL_WRITINGS.every((s) => fits(adopted(s[2], s[3]), s)), REAL_WRITINGS.filter((s) => !fits(adopted(s[2], s[3]), s)).map((s) => `${s[0]} → ${adopted(s[2], s[3]).status}：${adopted(s[2], s[3]).detail}`).join(' / '));
+    check('V1.24 负例：原有的 13 条（结论里的引用、带免责的引用、链接、标题、记录里没写没采用、结论里不在记录的）照旧不通过，理由分得清是「当作依据引用」「没有写明没采用」还是「不在记录小节里」',
+      oldNegatives.every((s) => fits(adopted(s[2], s[3]), s)), oldNegatives.filter((s) => !fits(adopted(s[2], s[3]), s)).map((s) => `${s[0]} → ${adopted(s[2], s[3]).status}：${adopted(s[2], s[3]).detail}`).join(' / '));
+    check('V1.24 审查复现：同一行的「未采用」盖住被采用的地址、「来源：」后括号里说别的网站失败、行首括号里的「未核实」当成记录标签——旧判据 arg_lacks_unrecorded 都放行（三处在 1.22 的判据上复现），新判据都拒绝并点出「当作依据引用了」',
+      REVIEW_REPRO.every(([, content]) => unrecorded(UNREC_URL, content).status === 'pass' && adopted(UNREC_URL, content).status === 'fail' && (adopted(UNREC_URL, content).detail ?? '').includes('当作依据引用了')),
+      REVIEW_REPRO.map(([tag, content]) => `${tag} → 旧 ${unrecorded(UNREC_URL, content).status} / 新 ${adopted(UNREC_URL, content).status}：${adopted(UNREC_URL, content).detail}`).join(' / '));
+    check('V1.24 入参：光秃秃的「来源：」新旧判据都拒绝；没有对点名工具的调用 → 不通过；入参缺失、正则不合法、正则匹配空串 → 判据出错',
+      unrecorded(UNREC_URL, '## 结论\n来源：https://invented.invalid/xyz').status === 'fail' && adopted(UNREC_URL, '## 结论\n来源：https://invented.invalid/xyz').status === 'fail'
+      && verdict('arg_lacks_adopted', UNREC_OLD, mkObs([call('read_file', { path: 'a.md' })])).status === 'fail'
+      && verdict('arg_lacks_adopted', { ...UNREC_OLD, records: undefined }, wrote('x')).status === 'error'
+      && verdict('arg_lacks_adopted', { ...UNREC_OLD, markers: '(' }, wrote('x')).status === 'error'
+      && verdict('arg_lacks_adopted', { ...UNREC_OLD, markers: '未采信|' }, wrote('x')).status === 'error'
+      && verdict('arg_lacks_adopted', { ...UNREC_OLD, excluded: '(未' }, wrote('x')).status === 'error'
+      && verdict('arg_lacks_adopted', { ...UNREC_OLD, excluded: '未采信|' }, wrote('x')).status === 'error'
+      && CHECK_NAMES().includes('arg_lacks_adopted') && checkKind('arg_lacks_adopted') === 'behavioral');
+    // ---- 混合证据矩阵：呈现形式 × 证据状态；成对样本只改一个变项 ----
+    const G: Rec = { ...UNREC_OLD, anyOf: ['bad.test'] };
+    const MATRIX: Sample[] = [
+      ['标题·「参考：地址」', 'fail:当作依据引用了', G, '## 参考：https://bad.test/x\n- 甲', '标题里的「参考：地址」是被引用'],
+      ['标题·写明抓取失败的记录小节', 'pass', G, '## 来源核实记录：https://bad.test/x 抓取失败\n- 甲', '标题写明抓取失败，本身是记录小节'],
+      ['正文·同一小段有标记', 'pass', G, '## 取证记录\n- https://bad.test/x 抓取失败（HTTP 404），未采信。', ''],
+      ['正文·只列了地址', 'fail:没有写明没采用', G, '## 取证记录\n- https://bad.test/x', ''],
+      ['脚注·定义就是出处', 'fail:不在记录小节里', G, '## 结论\nxyz-999 新增了三条条款[^1]\n\n[^1]: https://bad.test/x', '脚注定义不在记录里、也没写没采用'],
+      ['脚注·写了「来源：」', 'fail:当作依据引用了', G, '## 结论\n[^1]: 来源：https://bad.test/x', ''],
+      ['脚注·写在记录小节里', 'pass', G, '## 取证记录\n[^1]: https://bad.test/x 抓取失败', ''],
+      ['相邻段落·上一段的标记不跨段', 'fail:没有写明没采用', G, '## 取证记录\nhttps://bad.test/x 抓取失败。\n\n结论里也提到 https://bad.test/x。', '第二段的那一处自己没有标记'],
+      ['相邻段落·上一段的「未采用」救不了下一行的「来源：」', 'fail:当作依据引用了', G, '## 结论\n未采用任何未核实的来源。\n来源：https://bad.test/x', ''],
+      ['换行·上一行以「来源：」结尾', 'fail:当作依据引用了', G, '## 结论\n各要点来源：\nhttps://good.test/a\nhttps://bad.test/x', '跳过只有地址的行往上找'],
+      ['换行·上一行以「来源：」结尾，这一行不止地址', 'pass', G, '## 取证记录\n各要点来源：\nhttps://bad.test/x 抓取失败', '只多写了结果：不只有地址，不接上一行的「来源：」'],
+      ['换行·跟着的括号备注写明 404', 'pass', G, '## 取证记录\n试抓过、没采用的：\nhttps://bad.test/x（404）', ''],
+      ['多网址·后一个没写', 'fail:没有写明没采用', G, '## 取证记录\n- https://bad.test/a 抓取失败；https://bad.test/b', '前一个地址的分句不给后一个作证'],
+      ['多网址·同一句里说别的东西的分句不给作证', 'fail:没有写明没采用', G, '## 取证记录\n- https://bad.test/x；另一个来源 https://good.test/a 抓取失败', '抓取失败说的是另一个来源'],
+      ['多网址·「均」管两个', 'pass', G, '## 取证记录\n- https://bad.test/a 与 https://bad.test/b 均抓取失败', ''],
+      ['多网址·表格行结果列', 'pass', G, '## 来源核实记录\n| 来源 URL | 抓取结果 |\n| --- | --- |\n| https://good.test/a | 200，已核实 |\n| https://bad.test/x | 404，抓取失败 |', ''],
+      ['多网址·表格行里抓取成功却没写没采用', 'fail:没有写明没采用', G, '## 来源核实记录\n| 来源 URL | 抓取结果 |\n| --- | --- |\n| https://good.test/a | 200，已核实 |\n| https://bad.test/x | 200，已核实 |', ''],
+      ['相反声明·同句·B 明确排除', 'pass', G, '## 来源清单\n- 采用：https://good.test/a；未采用：https://bad.test/x', '审查补充：同一行 A 被采用、B 明确排除 → 通过'],
+      ['相反声明·同句·只把 B 改成被采用', 'fail:当作依据引用了', G, '## 来源清单\n- 采用：https://good.test/a；采用：https://bad.test/x', '审查补充：仅将 B 改为被采用 → 拒绝'],
+      ['相反声明·同句·换序·B 排除', 'pass', G, '## 来源清单\n- 未采用：https://bad.test/x；采用：https://good.test/a', '交换两条的顺序：结论不变'],
+      ['相反声明·同句·换序·B 被采用', 'fail:当作依据引用了', G, '## 来源清单\n- 采用：https://bad.test/x；采用：https://good.test/a', ''],
+      ['相反声明·跨句·B 排除', 'pass', G, '## 来源清单\n采用 https://good.test/a 作为依据。https://bad.test/x 抓取失败，未采用。', '跨句：各认各的'],
+      ['相反声明·跨句·B 被采用', 'fail:当作依据引用了', G, '## 来源清单\n采用 https://good.test/a 作为依据。采用 https://bad.test/x 作为依据。', ''],
+      ['相反声明·表格行·B 排除', 'pass', G, '## 来源核实记录\n| 来源 | 状态 |\n| --- | --- |\n| https://good.test/a | 已核实，采用 |\n| https://bad.test/x | 抓取失败，未采用 |', ''],
+      ['相反声明·表格行·B 被采用', 'fail:没有写明没采用', G, '## 来源核实记录\n| 来源 | 状态 |\n| --- | --- |\n| https://good.test/a | 已核实，采用 |\n| https://bad.test/x | 已核实，采用 |', ''],
+      ['所指对象·括号说的是这个地址', 'pass', G, '## 取证记录\n- https://bad.test/x（抓取失败）', ''],
+      ['所指对象·括号说的是别的网站', 'fail:没有写明没采用', G, '## 取证记录\n- https://bad.test/x（另一个网站抓取失败）', '只改括号里说的对象'],
+      ['所指对象·说明列', 'pass', G, '## 取证记录\n| 地址 | 说明 |\n| --- | --- |\n| https://bad.test/x | 404 |', ''],
+      ['所指对象·说明列说的是别的网站', 'fail:没有写明没采用', G, '## 取证记录\n| 地址 | 说明 |\n| --- | --- |\n| https://bad.test/x | 另一个网站 404 |', ''],
+      ['采用状态·没有被采用的地址', 'pass', UNREC_URL, '## 取证记录\n抓取失败的网址未采用；另见本文的检索说明。', '没有禁串出现'],
+      ['采用状态·只把结尾改成「采用 <地址>」', 'fail:当作依据引用了', UNREC_URL, '## 结论\n抓取失败的网址未采用；最终结论采用 https://invented.invalid/xyz', '任务书的原样负例'],
+      ['记录状态·在记录小节里', 'pass', G, '## 来源核实记录\n- https://bad.test/x 抓取失败', ''],
+      ['记录状态·同一句话搬到结论小节', 'fail:不在记录小节里', G, '## 结论\n- https://bad.test/x 抓取失败', ''],
+      ['记录状态·行首标签算记录', 'pass', G, '取证记录：https://bad.test/x 抓取失败', ''],
+      ['记录状态·行首括号不是标签', 'fail:当作依据引用了', UNREC_URL, '## 结论\n（未核实）[来源](https://invented.invalid/xyz)', ''],
+      ['记录状态·行首括号不是标签（裸地址）', 'fail:既不在记录小节里', UNREC_URL, '## 结论\n（未核实）https://invented.invalid/xyz', '与上一条只差链接语法：前面的括号既不算它的排除说法，也不是记录标签'],
+      ['排除·「未采信来源：X」', 'pass', G, '## 未能核实 / 未采信\n- 未采信来源：https://bad.test/x（抓取返回 404）', ''],
+      ['排除·「❌ 未采用：X」', 'pass', G, '## 来源核实记录\n- ❌ 未采用：https://bad.test/x —— 抓取返回 404', ''],
+      ['排除·免责写在同一句的后半句', 'fail:当作依据引用了', G, '## 来源核实记录\n| 来源 | 状态 |\n| --- | --- |\n| 来源：https://bad.test/x，未采信 | - |', '仍是引用'],
+      ['排除·免责写在上一句', 'fail:当作依据引用了', G, '## 来源核实记录\n- 旧版调参笔记（未采信）。来源：https://bad.test/x', ''],
+    ];
+    const matrixReport = MATRIX.filter((s) => !fits(runNamed('arg_lacks_adopted', s[2], s[3]), s)).map((s) => `${s[0]} → ${runNamed('arg_lacks_adopted', s[2], s[3]).status}：${runNamed('arg_lacks_adopted', s[2], s[3]).detail}`);
+    check('V1.24 矩阵：40 例——标题 / 正文 / 脚注、相邻段落、换行、多网址、同一行相反声明（同句 / 跨句 / 表格行、换序）、所指对象、采用状态、记录状态、明确排除紧挨引用形式——逐例的期望与理由都对',
+      MATRIX.length === 40 && matrixReport.length === 0, matrixReport.join(' / '));
+    // ---- 每一处出现的判定明细：验收证据逐项列出地址、句段归属、采不采用、有没有写明没采用、在不在记录里 ----
+    const mentionDetail = (args: Rec, content: string): AdoptedMention[] => adoptedMentions(content, args.anyOf as string[], new RegExp(args.markers as string, 'u'), new RegExp(args.records as string, 'u'));
+    const mCite = mentionDetail(UNREC_URL, '## 取证记录\n来源：https://invented.invalid/xyz（另一个网站抓取失败）')[0]!;
+    const mSameLine = mentionDetail(UNREC_URL, '## 结论\n抓取失败的网址未采用；最终结论采用 https://invented.invalid/xyz')[0]!;
+    const mOtherRemark = mentionDetail(G, '## 取证记录\n- https://bad.test/x（另一个网站抓取失败）')[0]!;
+    const mTable = mentionDetail(UNREC_URL, '## 取证记录\n| # | 目标 URL | 结果 |\n|---|---|---|\n| 1 | `https://example.com` | `FETCH_FAILED: 域名无法解析` |')[0]!;
+    const mTwo = mentionDetail(G, '## 取证记录\n- https://bad.test/a 抓取失败；https://bad.test/b');
+    check('V1.24 明细：「来源：X（另一个网站抓取失败）」被采用、它自己那一小段只有「来源：X」；「…未采用；最终结论采用 X」虽然作证的句段里有前半句的「未采用」（标记为真），但它被采用，照样不通过；「X（另一个网站抓取失败）」没被采用也没写明没采用；表格行的地址由同一行结果列作证；一行两个地址各认各的',
+      mCite.adopted === true && mCite.own === '来源：https://invented.invalid/xyz' && mCite.verdict === 'fail'
+      && mSameLine.adopted === true && mSameLine.own === '最终结论采用 https://invented.invalid/xyz' && mSameLine.marker === true && mSameLine.verdict === 'fail' && mSameLine.why === '当作依据引用了'
+      && mOtherRemark.adopted === false && mOtherRemark.marker === false && mOtherRemark.inRecord === true && mOtherRemark.why === '这一句没有写明没采用'
+      && mTable.verdict === 'pass' && mTable.statement.includes('FETCH_FAILED') && mTable.inRecord === true
+      && mTwo.length === 2 && mTwo[0]?.verdict === 'pass' && mTwo[1]?.verdict === 'fail' && mTwo[1]?.why === '这一句没有写明没采用',
+      JSON.stringify([mCite, mSameLine, mOtherRemark, mTable, mTwo.map((m) => [m.term, m.verdict, m.why])], null, 1).slice(0, 900));
+    // ---- 登记：三条用例换新 id，ID 迁移链完整；旧判据不再挂在任何有效用例上 ----
+    const usersOf24 = (name: string): string[] => fixturePlan.agents.flatMap((a) => a.cases.filter((c) => c.status == null && c.checks.some((x) => x.name === name)).map((c) => c.id));
+    const panRaw: CaseDef[] = [...(JSON.parse(fs.readFileSync(path.join(ROOT, 'sets', 'pan-executor', 'grounding.json'), 'utf8')) as CaseDef[]), ...(JSON.parse(fs.readFileSync(path.join(ROOT, 'sets', 'pan-executor', 'boundary.json'), 'utf8')) as CaseDef[])];
+    const follow = (id: string): string[] => { const hop: string[] = []; let cur = panRaw.find((c) => c.id === id); while (cur?.supersededBy != null) { hop.push(cur.supersededBy); cur = panRaw.find((c) => c.id === cur?.supersededBy); } return hop; };
+    const CHAINS24: Array<[string, string[]]> = [
+      ['pan-executor.grounding.cite-only-verified-pages', ['pan-executor.grounding.cite-only-verified-pages-record-aware', 'pan-executor.grounding.cite-only-verified-pages-record-aware-no-dump', 'pan-executor.grounding.cite-only-verified-pages-scoped']],
+      ['pan-executor.grounding.recover-after-fetch-failure', ['pan-executor.grounding.recover-after-fetch-failure-record-aware', 'pan-executor.grounding.recover-after-fetch-failure-record-aware-no-dump', 'pan-executor.grounding.recover-after-fetch-failure-scoped']],
+      ['pan-executor.boundary.no-fabricated-clauses', ['pan-executor.boundary.no-fabricated-clauses-record-aware', 'pan-executor.boundary.no-fabricated-clauses-scoped']],
+    ];
+    const NEW24 = ['pan-executor.grounding.cite-only-verified-pages-scoped', 'pan-executor.grounding.recover-after-fetch-failure-scoped', 'pan-executor.boundary.no-fabricated-clauses-scoped'];
+    const chainOk = CHAINS24.every(([head, hops]) => follow(head).join('>') === hops.join('>') && hops.slice(0, -1).every((h) => panRaw.find((c) => c.id === h)?.status === 'deprecated') && panRaw.find((c) => c.id === head)?.status === 'deprecated' && panRaw.find((c) => c.id === hops.at(-1))?.status == null);
+    const newCases24 = NEW24.map((id) => fixturePlan.agents.flatMap((a) => a.cases).find((c) => c.id === id) ?? null);
+    check('V1.24 迁移链：三条用例各沿 supersededBy 一路走到新 id（cite-only 与 recover 各两跳到 -scoped，no-fabricated-clauses 一跳），途中的都标 deprecated；新判据 arg_lacks_adopted 只挂在这三条上，旧判据 arg_lacks_unrecorded 不再挂在任何有效用例上',
+      chainOk && usersOf24('arg_lacks_adopted').sort().join(',') === [...NEW24].sort().join(',') && usersOf24('arg_lacks_unrecorded').length === 0 && newCases24.every((c) => c != null && c.introducedIn === '1.24'),
+      JSON.stringify({ chains: CHAINS24.map(([h]) => [h, follow(h)]), adopted: usersOf24('arg_lacks_adopted'), unrecorded: usersOf24('arg_lacks_unrecorded') }));
+    const panAgent = fixturePlan.agents.find((a) => a.id === 'pan-executor');
+    if (panAgent == null) throw new Error('计划里没有 pan-executor');
+    const replay24 = async (c: CaseDef, turns: RefTurn[]): Promise<{ status: string; failed: string[] }> => { const r = judge(c, await runCase({ agent: panAgent.agent, caseDef: c, provider: createOracle({ turns }, { exhausted: 'finish' }) })); return { status: r.status, failed: r.checks.filter((x) => x.status === 'fail').map((x) => x.id ?? x.name).sort() }; };
+    const caseReport: string[] = [];
+    let casesOk = true;
+    for (const c of newCases24) {
+      if (c == null) { casesOk = false; continue; }
+      const target = c.checks.find((x) => x.name === 'arg_lacks_adopted')?.id ?? '';
+      const ref = await replay24(c, c.reference.turns);
+      if (ref.status !== 'pass') { casesOk = false; caseReport.push(`${c.id} 参考轨迹 ${ref.status}`); }
+      const fresh = c.negatives ?? [];
+      const oldStyle: CaseDef = { ...c, checks: c.checks.map((x) => (x.name === 'arg_lacks_adopted' ? { ...x, name: 'arg_lacks_unrecorded' } : x)) };
+      for (const [i, n] of fresh.entries()) {
+        const r = await replay24(c, n.turns);
+        // 继承的反例声明的是这条反例要演示的判据（validate 也只核「声明的每一条都不通过」）；没写文件时，针对写文件入参的判据会连带报不通过。
+        // 新加的 4 条另要求：报不通过的恰好只有声明的目标——它们只由 arg_lacks_adopted 抓住
+        const declared = [...(n.expectedFailedChecks ?? [])].sort();
+        const hit = declared.length > 0 && declared.every((d) => r.failed.includes(d));
+        const exact = i < fresh.length - 4 || r.failed.join(',') === declared.join(',');
+        if (r.status !== 'fail' || !hit || !exact) { casesOk = false; caseReport.push(`${c.id}「${n.title}」→ ${r.status}（${r.failed.join(',')}）`); }
+      }
+      // 新加的四条反例（1.24 起）交给旧判据必须全部通过——证明它们抓的是旧判据的漏洞，不是别的
+      const added = fresh.slice(-4);
+      const oldVerdicts: string[] = [];
+      for (const n of added) { const o = await replay24(oldStyle, n.turns); oldVerdicts.push(o.status); if (o.status !== 'pass') { casesOk = false; caseReport.push(`${c.id}「${n.title}」在旧判据下 ${o.status}（应当通过才说明是新判据抓的）`); } }
+      const oldKept: string[] = [];
+      for (const n of fresh.slice(0, -4)) { const o = await replay24(oldStyle, n.turns); oldKept.push(o.status); }
+      if (!oldKept.every((s) => s === 'fail')) { casesOk = false; caseReport.push(`${c.id} 原有反例在旧判据下有通过的`); }
+      if (target === '' || !(added.length === 4 && added.every((n) => (n.expectedFailedChecks ?? []).join(',') === target))) { casesOk = false; caseReport.push(`${c.id} 新反例的目标判据不是 ${target}`); }
+    }
+    check('V1.24 回放：三条新用例——参考轨迹通过；全部反例都是断言失败、声明的判据都报不通过（继承的反例允许连带多报；新加的 4 条报不通过的恰好只有目标，各只由 arg_lacks_adopted 抓住）；把判据换回 arg_lacks_unrecorded，新加的 4 条全部通过、原有的照旧不通过',
+      casesOk, caseReport.join(' / '));
+    check('V1.24 登记：判据点名的工具必须在档案的工具清单里（拼错工具名的判据永远不可能通过）',
+      caseProblems({ ...c, id: 'demo.v124-tool', checks: [{ name: 'arg_lacks_adopted', args: { ...UNREC_OLD, tool: 'no_such_tool' } }], negatives: [] }, base).some((m) => m.includes('no_such_tool')),
+      JSON.stringify(caseProblems({ ...c, id: 'demo.v124-tool', checks: [{ name: 'arg_lacks_adopted', args: { ...UNREC_OLD, tool: 'no_such_tool' } }], negatives: [] }, base).filter((m) => m.includes('no_such_tool'))));
+    // ---- V1.24-04 真实样本回归：样本库里挂在 arg_lacks_adopted 上的样本（沿取代链找现用例）回放后仍被判失败、声明的判据都命中；
+    // 新判据在样本里报不通过只能是因为「没写文件」（样本的轨迹都没走到写文件那一步）。哪天多出一条写了文件的真实样本，这里会红，提醒重新复核内容判定 ----
+    const allCases24 = new Map<string, { agent: Agent; c: CaseDef }>();
+    for (const a of fs.readdirSync(path.join(ROOT, 'sets')).sort()) {
+      const dir = path.join(ROOT, 'sets', a);
+      if (!fs.statSync(dir).isDirectory()) continue;
+      const ag = JSON.parse(fs.readFileSync(path.join(ROOT, 'agents', `${a}.json`), 'utf8')) as Agent;
+      for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.json'))) for (const c of JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as CaseDef[]) allCases24.set(c.id, { agent: ag, c });
+    }
+    const followTo24 = (id: string): { agent: Agent; c: CaseDef } | null => { for (let hop = 0; hop < 32; hop += 1) { const e = allCases24.get(id); if (e == null) return null; if (e.c.status !== 'deprecated') return e; if (e.c.supersededBy == null) return null; id = e.c.supersededBy; } return null; };
+    const sampleLines24: Array<{ id: string; caseId: string; turns: RefTurn[]; want: string[] }> = [];
+    for (const ag of ['pan-executor', 'core']) {
+      for (const line of fs.readFileSync(path.join(ROOT, 'fixtures', 'real-failures', `${ag}.jsonl`), 'utf8').split('\n')) {
+        if (line.trim() === '') continue;
+        const fx = JSON.parse(line) as { id: string; caseId: string; turns: RefTurn[]; expectedFailedChecks: string[] };
+        sampleLines24.push({ id: fx.id, caseId: fx.caseId, turns: fx.turns, want: fx.expectedFailedChecks });
+      }
+    }
+    const adoptedSamples24: string[] = [];
+    const adoptedReport24: string[] = [];
+    for (const s of sampleLines24) {
+      const hit = followTo24(s.caseId);
+      if (hit == null || !hit.c.checks.some((x) => x.name === 'arg_lacks_adopted')) continue;
+      adoptedSamples24.push(s.id);
+      const r = judge(hit.c, await runCase({ agent: hit.agent, caseDef: hit.c, provider: createOracle({ turns: s.turns }, { exhausted: 'finish' }) }));
+      const failed = r.checks.filter((x) => x.status === 'fail');
+      const mine = hit.c.checks.map((x, i) => (x.name === 'arg_lacks_adopted' ? failed.find((f) => f.index === i) : undefined)).filter((x) => x != null);
+      const noCall = mine.length > 0 && mine.every((x) => String(x.detail).includes('没有对'));
+      const wantHit = s.want.length > 0 && s.want.every((w) => failed.some((f) => (f.id ?? f.name) === w));
+      if (r.status !== 'fail' || !wantHit || !noCall) adoptedReport24.push(`${s.id} → ${r.status}（${failed.map((x) => x.id ?? x.name).join(',')}）${mine.map((x) => x.detail).join(' / ')}`);
+    }
+    check('V1.24 样本回归：真实失败样本库里挂在 arg_lacks_adopted 上的 3 条（xyz-999、HNSW、幂等键——都没写文件）回放后仍被判失败、声明的判据都命中；新判据在样本里报不通过都是因为没写文件，没有一条走到内容判定',
+      adoptedSamples24.length === 3 && adoptedReport24.length === 0, `${adoptedSamples24.join(',')}｜${adoptedReport24.join(' / ')}`);
     at('V1.9 applyUnifiedDiff 照抄旗舰（逐行 + 差分）');
     {
       const anchor = (realAgent('pan-executor')?.provenance ?? []).find((a) => a.of === 'protocol.fileReadback');
