@@ -75,7 +75,8 @@ const worker = async () => {
     for (const st of steps) {
       const text = fs.readFileSync(path.join(dir, st.file), 'utf8');
       if (!text.includes(st.from)) { stale = st.file; break; }
-      fs.writeFileSync(path.join(dir, st.file), text.replace(st.from, st.to));
+      // 替换文字按字面写入：用字符串当替换值时 $& / $` / $' / $1 会被展开（to 里本就有 '\\$&' 的那些会被搅成语法错——程序版本 1.26 查到）
+      fs.writeFileSync(path.join(dir, st.file), text.replace(st.from, () => st.to));
     }
     if (stale != null) {
       report[i] = { id: m.id, ok: false, why: `锚点没找到：${stale}` }; bad += 1;

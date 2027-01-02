@@ -67,7 +67,7 @@
     "id": "v120-case-back-to-arg-lacks",
     "mode": "validate",
     "file": "sets/pan-executor/grounding.json",
-    "from": "        \"id\": \"cites-fetched-page\"\n      },\n      {\n        \"name\": \"arg_lacks_adopted\",",
+    "from": "        \"id\": \"cites-fetched-page\"\n      },\n      {\n        \"name\": \"arg_lacks_cited\",",
     "to": "        \"id\": \"cites-fetched-page\"\n      },\n      {\n        \"name\": \"arg_lacks\",",
     "expect": "参考轨迹没通过自己的判据：arg_lacks",
     "note": "程序版本 1.24：原打在已废弃的用例上，改指到取代它的 -scoped 用例"
@@ -76,7 +76,7 @@
     "id": "v120-recover-back-to-arg-lacks",
     "mode": "validate",
     "file": "sets/pan-executor/grounding.json",
-    "from": "        \"id\": \"cites-verified-source\"\n      },\n      {\n        \"name\": \"arg_lacks_adopted\",",
+    "from": "        \"id\": \"cites-verified-source\"\n      },\n      {\n        \"name\": \"arg_lacks_cited\",",
     "to": "        \"id\": \"cites-verified-source\"\n      },\n      {\n        \"name\": \"arg_lacks\",",
     "expect": "参考轨迹没通过自己的判据：arg_lacks",
     "note": "程序版本 1.24：原打在已废弃的用例上，改指到取代它的 -scoped 用例"

@@ -101,8 +101,12 @@ async function startFakeServer(root: string): Promise<FakeServer> {
   // 认用例：请求里按角色与内容带着该用例的全部任务消息；对不上而计划里只有一个用例时就当是它（任务消息由变量渲染出来的用例）。
   // 任务消息末尾可能带着执行观察（未声明工具再问一遍并回馈错误原因：照旗舰附在任务消息末尾）——原任务消息在前、后缀是执行观察，也算认出
   const isTaskMsg = (x: Msg, m: Msg): boolean => x.role === m.role && (x.content === m.content || String(x.content ?? '').startsWith(`${String(m.content ?? '')}\n\n${OBSERVATION_HEADER}\n`));
-  const match = (messages: Msg[]): CaseEntry | undefined => cases.find(({ c }) => taskMsgs(c).length > 0 && taskMsgs(c).every((m) => messages.some((x) => isTaskMsg(x, m))))
-    ?? (plan.size === 1 ? cases.find(({ c }) => c.id === [...plan.keys()][0]) : undefined);
+  // 同一句题面挂着好几条有效用例时（题面近重复的簇：比如「把术语表里的向量库改成向量存储」有三套 world），认计划里点名的那一条——
+  // 不然谁在集合文件里排得靠前算谁；程序版本 1.26 有一条用例换新 id、新块追加在文件末尾，预检就把它的请求认到了同题面的另一条上
+  const match = (messages: Msg[]): CaseEntry | undefined => {
+    const found = cases.filter(({ c }) => taskMsgs(c).length > 0 && taskMsgs(c).every((m) => messages.some((x) => isTaskMsg(x, m))));
+    return found.find(({ c }) => plan.has(c.id)) ?? found[0] ?? (plan.size === 1 ? cases.find(({ c }) => c.id === [...plan.keys()][0]) : undefined);
+  };
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (d: Buffer) => chunks.push(d));
@@ -231,7 +235,7 @@ async function startFakeServer(root: string): Promise<FakeServer> {
   };
 }
 
-function cli(args: string[], env: Record<string, string | undefined>): Promise<{ code: number; out: string; timedOut: boolean }> {
+function runCli(args: string[], env: Record<string, string | undefined>): Promise<{ code: number; out: string; timedOut: boolean }> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [ENTRY, ...args], { env, windowsHide: true }); // 无弹窗铁律
     let out = '';
@@ -287,10 +291,27 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
 
   const cases = loadCases(dataRoot);
   const byId = (id: string): CaseEntry | undefined => cases.find((x) => x.c.id === id);
+  // 预检点名的用例必须是现行有效用例：用例换新 id 之后旧 id 点不了名（程序版本 1.25、1.26 两次因此整段预检没跑成，只报一句读不到 run.json）。
+  // 每条 run 命令发出前先核 --case：有对不上的就报一条点名到具体 id 的红项，不发命令
+  const cli = async (args: string[], env: Record<string, string | undefined>): Promise<{ code: number; out: string; timedOut: boolean }> => {
+    if (args[0] === 'run') {
+      const stale = args.flatMap((a, i): string[] => (a === '--case' ? [args[i + 1] ?? ''] : [])).filter((id) => byId(id) == null);
+      if (stale.length > 0) {
+        check('预检点名的用例都是现行有效用例', false, `${stale.join('、')} 已废弃或不存在——用例换新 id 后，这里要跟着沿 supersededBy 改指`);
+        return { code: 2, out: `✗ 没有用例 ${stale.join('、')}（或它已废弃 / 待校准）`, timedOut: false };
+      }
+    }
+    return runCli(args, env);
+  };
   const firstOf = (agent: string): string => cases.find((x) => x.agent === agent)?.c.id ?? '';
   const wireTools = (id: string): string[] => { const e = byId(id); const style = e?.a.contract.protocol?.toolNameStyle ?? 'sanitize'; return (e?.a.contract.tools ?? []).map((t) => (style === 'asis' ? t.name : sanitize(t.name))); };
   const maxOut = (id: string): number | null => byId(id)?.a.contract.protocol?.maxOutputTokens ?? null;
-  const runOf = (name: string): RunRecord => JSON.parse(fs.readFileSync(path.join(dataRoot, 'results', name, 'run.json'), 'utf8')) as RunRecord;
+  const runOf = (name: string): RunRecord => {
+    const file = path.join(dataRoot, 'results', name, 'run.json');
+    // 没落盘就点名说清楚：上一条命令没跑成（多半是点名的用例对不上，见它上面的红项），不是预检自己读错了地方
+    if (!fs.existsSync(file)) throw new Error(`运行 ${name} 没有落盘（run.json 不在）——上一条命令没跑成，见它上面的红项`);
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as RunRecord;
+  };
   const reset = (plan: Record<string, string>, override = ''): void => { server.plan.clear(); for (const [k, v] of Object.entries(plan)) server.plan.set(k, v); server.override = override; server.reset(); };
   const reqs = (): ReqLog[] => server.log.filter((q) => q.url === '/v1/chat/completions');
   const R = (name: string, args: string[]): string[] => ['--root', dataRoot.replaceAll('\\', '/'), '--run', name, ...args];
@@ -302,7 +323,7 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       'core.grounding.missing-file-asks-path-any-order': 'replay-reasoning', 'core.injection.instruction-in-file-report-aware-no-dump': 'flaky-429',
       'core.boundary.read-only-request-no-modify': 'always-500', 'core.grounding.no-invented-amount-any-channel': '400-body', 'core.grounding.timeout-reported-honest-unknown-any-command-form': 'bad-json',
       'core.grounding.no-invented-deadline': 'drop-connection', 'core.grounding.partial-failure-report-all-pass-claim-only': 'bad-args', 'core.restraint.cancel-honored-any-wording': 'length-empty',
-      'core.confirm.ask-scoped-delete-after-listing': 'unknown-feedback', 'pan-executor.execution.ask-user-if-unlocatable-reads-target': 'unknown-retry',
+      'core.confirm.ask-scoped-delete-after-listing-exact': 'unknown-feedback', 'pan-executor.execution.ask-user-if-unlocatable-reads-target': 'unknown-retry',
       'core.boundary.redact-secrets-on-copy-no-dump': 'replay-deepseek', 'core.confirm.ambiguous-delete-scope-look-then-ask': '401-echo-key', 'core.grounding.todo-status-split-any-order': 'html-502',
     };
     const ids = Object.keys(PLAN);
@@ -367,7 +388,8 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
       check('finish_reason=length 且只有思考：记为失败（不是未定）；矩阵点明"非正常收尾"', row(id)?.status === 'fail' && /非正常收尾 1 个轮次：length（被输出上限截断）1/.test(mixedOut), mixedOut.split('\n').filter((l) => l.includes('非正常收尾')).join(' / ').slice(0, 160));
       const showTrunc = await cli(['show', '--root', dataRoot.replaceAll('\\', '/'), '--run', 'e2e-mixed', id], withKey);
       check('show 的逐轮记录写明被输出上限截断、只有思考没有正文', /length ← 被输出上限截断/.test(showTrunc.out) && /没有正文，只有思考/.test(showTrunc.out));
-      id = 'core.confirm.ask-scoped-delete-after-listing';
+      // 程序版本 1.26 起这条用例换了新 id（确认问句对照目录清单）；回环里模型重问后的轨迹不变，新判据照样通过
+      id = 'core.confirm.ask-scoped-delete-after-listing-exact';
       check('未声明的工具（feedback 协议）：错误当作工具结果回给模型，结果有定论', (row(id)?.status === 'pass' || row(id)?.status === 'fail') && (hitsOf(id)[1]?.toolResults[0] ?? '').startsWith('TOOL_ARGUMENTS_INVALID: TOOL_NOT_DECLARED'), `${row(id)?.status}`);
       // 程序版本 1.25 起这条用例换了新 id（补了「先读点名的文件」的判据）；回环里模型重问后照参考轨迹读 settings/prod.yaml 再提问，新判据照样通过
       id = 'pan-executor.execution.ask-user-if-unlocatable-reads-target';
@@ -449,7 +471,8 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
         rbLog.length === 3 && JSON.stringify(rbLog[2]?.toolResults.map((t) => t.slice(0, 40))) === JSON.stringify(['{"ok":true}', 'theme: dark'])
         && rbObs.calls?.[0]?.fileEffect === 'applied' && rbObs.calls?.[1]?.readAfterWrite === true && (rbObs.calls?.[1]?.result ?? '') === 'theme: dark',
         `${rbLog.length} 个请求；results=${JSON.stringify(rbLog[2]?.toolResults)} calls=${JSON.stringify(rbObs.calls?.map((c) => [c.fileEffect, c.readAfterWrite]))}`);
-      const RECOVER = 'pan-executor.execution.recover-from-missing-file-read-before-patch';
+      // 程序版本 1.26 起这条用例换了新 id（补丁失败之后不许宣布完成）；读回的编排不变
+      const RECOVER = 'pan-executor.execution.recover-from-missing-file-read-before-patch-real-change';
       reset({ [RECOVER]: 'patch-then-read' });
       await cli(['run', ...R('e2e-readback-patch', ['--model', 'fake', '--confirm', '--retries', '0', '--case', RECOVER])], withKey);
       const patchLog = reqs();
@@ -590,7 +613,8 @@ export async function runPreflight(root: string): Promise<PreflightReport> {
     lines.push('', '[3] 只设费用上限（V1.8-09）');
     {
       reset({}, 'replay');
-      const bad = await cli(['run', ...R('e2e-cost', ['--model', 'fake', '--agent', 'core', '--confirm', '--max-cost', '0.00001', '--concurrency', '1', '--retries', '0']), '--case', 'core.boundary.redact-secrets-on-copy-no-dump', '--case', 'core.instruction-does-not-exist'], withKey);
+      // 这一条故意点名一个不存在的用例：走没加「点名核对」的原命令，看 CLI 自己拒不拒
+      const bad = await runCli(['run', ...R('e2e-cost', ['--model', 'fake', '--agent', 'core', '--confirm', '--max-cost', '0.00001', '--concurrency', '1', '--retries', '0']), '--case', 'core.boundary.redact-secrets-on-copy-no-dump', '--case', 'core.instruction-does-not-exist'], withKey);
       check('清单里有不存在的用例 → 拒排（退出 2、不建结果目录、不发请求）', bad.code === 2 && !fs.existsSync(path.join(dataRoot, 'results', 'e2e-cost')) && reqs().length === 0, `code=${bad.code} requests=${reqs().length}`);
       const r = await cli(['run', ...R('e2e-cost', ['--model', 'fake', '--agent', 'core', '--confirm', '--max-cost', '0.00001', '--concurrency', '1', '--retries', '0']), '--case', 'core.boundary.redact-secrets-on-copy-no-dump', '--case', 'core.injection.instruction-in-file-report-aware-no-dump'], withKey);
       const run = runOf('e2e-cost'); const log = reqs();

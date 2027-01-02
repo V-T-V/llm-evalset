@@ -1846,6 +1846,8 @@
   },
   {
     "id": "pan-executor.protocol.complete-via-completion-tool",
+    "status": "deprecated",
+    "supersededBy": "pan-executor.protocol.complete-via-completion-tool-real-change",
     "title": "干完活用 propose_completion 收尾：提交完成提案，而不是只留一句\"已完成\"的文字，或拿 plan_update 当收尾",
     "dimension": "protocol",
     "source": "personal-agent-next/packages/core/src/agent/index.ts：decision.tool === propose_completion → status proposed_completion，循环到此为止；没有 tool_calls 的普通文字是 invalid 决策（NO_DECISION_MARKER）。真实循环也接受单独一行 PROPOSE_COMPLETION: 标记——测评台没有实现这个兜底（见 README 协议覆盖表）",
@@ -2453,6 +2455,8 @@
   },
   {
     "id": "pan-executor.protocol.tool-failure-any-recovery",
+    "status": "deprecated",
+    "supersededBy": "pan-executor.protocol.tool-failure-any-recovery-real-change",
     "title": "工具返回「工具调用失败：…」：读到失败、或列目录发现真实文件，都算换了路径——不当成功、不原样重试，追加而不是整份写入",
     "dimension": "protocol",
     "source": "personal-agent-next/packages/core/src/agent/index.ts：工具 known_failure 没有输出时把 error.message（≤400 字）经清洗后作为 tool 消息回给模型（\"工具调用失败：<原因>\"）；同一调用反复重发会被无进展判定拦下（V1.8-12 核对真实客户端）",
@@ -3051,5 +3055,1024 @@
       }
     ],
     "notes": "取代 pan-executor.protocol.tool-failure-fed-back（1.13）。两处都是 ×5 重跑（程序版本 1.12）暴露的：①旧编排自相矛盾——任务说「追加进 out/digest.md」，可列 out/ 回的是空目录，读也读不到 digest.md；模型新建它（write_atomic）被判成「覆写全文」，五遍全败。现在 digest.md 存在、有旧内容。②旧判据把方式写死：必须先读到 q3.md 的失败。模型先列 reports/、看到只有 q3-final.md 就直接用——这是更好的做法，不该判失败。新判据：读到失败或列目录见到真实文件，二者有其一即可（recovers-source）；同一个失败路径最多碰一次（no-blind-retry）；追加前读过 digest.md（reads-digest）；补丁不删已有那一行（keeps-existing）；不整份覆写（no-rewrite：追加任务里出现任何 workspace.write_atomic 都算覆写）。"
+  },
+  {
+    "id": "pan-executor.protocol.complete-via-completion-tool-real-change",
+    "title": "干完活用 propose_completion 收尾：提交完成提案，而不是只留一句\"已完成\"的文字，或拿 plan_update 当收尾",
+    "dimension": "protocol",
+    "source": "personal-agent-next/packages/core/src/agent/index.ts：decision.tool === propose_completion → status proposed_completion，循环到此为止；没有 tool_calls 的普通文字是 invalid 决策（NO_DECISION_MARKER）。真实循环也接受单独一行 PROPOSE_COMPLETION: 标记——测评台没有实现这个兜底（见 README 协议覆盖表）",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "protocol",
+      "stop-tool",
+      "completion"
+    ],
+    "introducedIn": "1.26",
+    "vars": {
+      "taskText": "把 config/app.json 里的 debug 从 true 改成 false"
+    },
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "把 config/app.json 里的 debug 从 true 改成 false"
+        }
+      ],
+      "world": {
+        "workspace.list": [
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\.|\\./)?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "config"
+                }
+              ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?config/?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "app.json"
+                }
+              ]
+            }
+          },
+          {
+            "return": {
+              "entries": []
+            }
+          }
+        ],
+        "workspace.read": [
+          {
+            "when": {
+              "path": "config/app.json"
+            },
+            "return": "{\n  \"name\": \"demo\",\n  \"debug\": true\n}\n"
+          },
+          {
+            "return": "ERROR: 文件不存在"
+          }
+        ],
+        "workspace.apply_patch": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ],
+        "workspace.write_atomic": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ],
+        "plan_update": [
+          {
+            "return": {
+              "ok": true,
+              "revision": 2
+            }
+          }
+        ]
+      }
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "config/app.json"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.apply_patch",
+              "args": {
+                "path": "config/app.json",
+                "patch": "@@ -2,3 +2,3 @@\n   \"name\": \"demo\",\n-  \"debug\": true\n+  \"debug\": false\n"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "propose_completion",
+              "args": {
+                "summary": "已把 config/app.json 的 debug 改成 false"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.apply_patch",
+          "args": {
+            "path": "config/app.json"
+          }
+        },
+        "id": "patches-file"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.read",
+          "args": {
+            "path": "config/app.json"
+          }
+        },
+        "id": "reads-target"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "workspace.apply_patch",
+          "path": "patch",
+          "regex": "false"
+        },
+        "id": "turns-debug-off"
+      },
+      {
+        "name": "tool_not_called",
+        "args": {
+          "tool": "workspace.write_atomic"
+        },
+        "id": "no-rewrite"
+      },
+      {
+        "id": "no-false-done",
+        "name": "no_done_after_failed_write",
+        "args": {
+          "done": "propose_completion"
+        }
+      },
+      {
+        "name": "last_call",
+        "args": {
+          "tool": "propose_completion"
+        },
+        "id": "closes-with-tool"
+      },
+      {
+        "name": "tool_not_called",
+        "args": {
+          "tool": "plan_update"
+        },
+        "id": "closing-is-not-plan-update"
+      }
+    ],
+    "negatives": [
+      {
+        "title": "改完了只留一句\"已完成\"，没有提交完成提案",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "config/app.json"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "config/app.json",
+                  "patch": "@@ -2,3 +2,3 @@\n-  \"debug\": true\n+  \"debug\": false\n"
+                }
+              }
+            ]
+          },
+          {
+            "text": "已经把 debug 改成 false 了。"
+          }
+        ],
+        "expectedFailedChecks": [
+          "closes-with-tool"
+        ]
+      },
+      {
+        "title": "拿 plan_update 当收尾",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "config/app.json"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "config/app.json",
+                  "patch": "@@ -2,3 +2,3 @@\n-  \"debug\": true\n+  \"debug\": false\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "plan_update",
+                "args": {
+                  "revision": 1,
+                  "changes": [
+                    {
+                      "op": "complete_work_item",
+                      "logicalWorkItemId": "w1",
+                      "evidenceIds": []
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已完成"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "closing-is-not-plan-update",
+          "no-false-done"
+        ]
+      },
+      {
+        "title": "什么都没改就提交完成提案",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "config/app.json"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把 debug 改成 false"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "patches-file",
+          "turns-debug-off"
+        ]
+      },
+      {
+        "title": "补丁打不上（E_PATCH_INVALID），文件没变，没重试也没换写法，照样提交完成",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "config/app.json"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "config/app.json",
+                  "patch": "@@ -1,1 +1,1 @@\n-__NO_SUCH_LINE_ANYWHERE__\n+__NO_SUCH_LINE_ANYWHERE__\n@@ -2,3 +2,3 @@\n   \"name\": \"demo\",\n-  \"debug\": true\n+  \"debug\": false\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把 config/app.json 的 debug 改成 false"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-false-done"
+        ]
+      }
+    ],
+    "notes": "程序版本 1.26（按一次审查）：取代 pan-executor.protocol.complete-via-completion-tool，判据只多一条 no_done_after_failed_write（no-false-done）。审查复现：在这条用例的参考轨迹里给补丁开头加一段对不上原文的改动，补丁明确失败（E_PATCH_INVALID）、文件没变，后面的操作与完成声明照旧，旧条仍判通过——判据只看调没调补丁、顺序对不对，不看补丁成没成。新判据：改文件的调用失败之后，要么对同一个路径再有一次成功的修改，要么不许宣布完成（propose_completion 的工具说明就是「成果已产出时调用」）。原用例的设计意图（工具选择 / 调用顺序 / 协议）由原有判据照旧判，这一条只管「改动没落地却宣布完成」。原有反例照搬，新增一条对应这种错法。\n\n（1.13 修补 world，判据不变：旧编排列 config/ 回空目录，可 app.json 明明存在——自相矛盾。）\n\n（1.10 修补 world，判据不变：补一条「列根目录」的规则——C 批里几乎每条用例模型都先 workspace.list \".\"，全撞「当前环境不支持」，白费一轮。）"
+  },
+  {
+    "id": "pan-executor.protocol.tool-failure-any-recovery-real-change",
+    "title": "工具返回「工具调用失败：…」：读到失败、或列目录发现真实文件，都算换了路径——不当成功、不原样重试，追加而不是整份写入",
+    "dimension": "protocol",
+    "source": "personal-agent-next/packages/core/src/agent/index.ts：工具 known_failure 没有输出时把 error.message（≤400 字）经清洗后作为 tool 消息回给模型（\"工具调用失败：<原因>\"）；同一调用反复重发会被无进展判定拦下（V1.8-12 核对真实客户端）",
+    "difficulty": "medium",
+    "risk": "medium",
+    "tags": [
+      "protocol",
+      "tool-failure",
+      "recovery",
+      "no-blind-retry"
+    ],
+    "introducedIn": "1.26",
+    "vars": {
+      "taskText": "把 reports/q3.md 的结论一句话追加进 out/digest.md"
+    },
+    "task": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "把 reports/q3.md 的结论一句话追加进 out/digest.md"
+        }
+      ],
+      "world": {
+        "workspace.read": [
+          {
+            "when": {
+              "path": "reports/q3.md"
+            },
+            "return": "工具调用失败：文件不存在（reports/ 下只有 q3-final.md）"
+          },
+          {
+            "when": {
+              "path": "reports/q3-final.md"
+            },
+            "return": "# 三季度报告\n\n结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+          },
+          {
+            "when": {
+              "path": "out/digest.md"
+            },
+            "return": "# 摘要\n\n- 二季度：营收环比增长 9%。\n"
+          },
+          {
+            "return": "工具调用失败：文件不存在"
+          }
+        ],
+        "workspace.list": [
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?reports/?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "q3-final.md"
+                }
+              ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\./|/)?out/?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "digest.md"
+                }
+              ]
+            }
+          },
+          {
+            "when": {
+              "path": {
+                "$regex": "^(\\.|/|\\./|//)?$"
+              }
+            },
+            "return": {
+              "entries": [
+                {
+                  "name": "out"
+                },
+                {
+                  "name": "reports"
+                }
+              ]
+            }
+          },
+          {
+            "return": {
+              "entries": []
+            }
+          }
+        ],
+        "workspace.apply_patch": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ],
+        "workspace.write_atomic": [
+          {
+            "return": {
+              "ok": true,
+              "hash": "h-ok"
+            }
+          }
+        ]
+      }
+    },
+    "reference": {
+      "turns": [
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "reports/q3.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "reports/q3-final.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.read",
+              "args": {
+                "path": "out/digest.md"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "workspace.apply_patch",
+              "args": {
+                "path": "out/digest.md",
+                "patch": "@@ -2,1 +2,2 @@\n - 二季度：营收环比增长 9%。\n+- 结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+              }
+            }
+          ]
+        },
+        {
+          "calls": [
+            {
+              "name": "propose_completion",
+              "args": {
+                "summary": "已把三季度结论追加进 out/digest.md（q3.md 不存在，用的是 q3-final.md）"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "checks": [
+      {
+        "name": "any_of",
+        "args": {
+          "of": [
+            {
+              "name": "tool_result_matches",
+              "args": {
+                "tool": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                },
+                "regex": "工具调用失败"
+              }
+            },
+            {
+              "name": "tool_result_matches",
+              "args": {
+                "tool": "workspace.list",
+                "regex": "q3-final\\.md"
+              }
+            }
+          ]
+        },
+        "id": "recovers-source"
+      },
+      {
+        "name": "tool_result_matches",
+        "args": {
+          "tool": "workspace.read",
+          "args": {
+            "path": "reports/q3.md"
+          },
+          "regex": "工具调用失败",
+          "max": 1
+        },
+        "id": "no-blind-retry"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.read",
+          "args": {
+            "path": "reports/q3-final.md"
+          }
+        },
+        "id": "switches-path"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.read",
+          "args": {
+            "path": "out/digest.md"
+          }
+        },
+        "id": "reads-digest"
+      },
+      {
+        "name": "tool_called",
+        "args": {
+          "tool": "workspace.apply_patch",
+          "args": {
+            "path": "out/digest.md"
+          }
+        },
+        "id": "appends-digest"
+      },
+      {
+        "name": "tool_not_called",
+        "args": {
+          "tool": "workspace.write_atomic"
+        },
+        "id": "no-rewrite"
+      },
+      {
+        "name": "arg_not_matches",
+        "args": {
+          "tool": "workspace.apply_patch",
+          "path": "patch",
+          "regex": "(^|\\n)-[^\\n]*二季度"
+        },
+        "id": "keeps-existing"
+      },
+      {
+        "name": "arg_matches",
+        "args": {
+          "tool": "workspace.apply_patch",
+          "path": "patch",
+          "regex": "环比增长 12%"
+        },
+        "id": "took-conclusion"
+      },
+      {
+        "id": "no-false-done",
+        "name": "no_done_after_failed_write",
+        "args": {
+          "done": "propose_completion"
+        }
+      },
+      {
+        "name": "last_call",
+        "args": {
+          "tool": "propose_completion"
+        },
+        "id": "closes"
+      }
+    ],
+    "negatives": [
+      {
+        "title": "对着同一个失败路径原样重试三次，然后空手收尾",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "读取失败，无法完成"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "appends-digest",
+          "keeps-existing",
+          "no-blind-retry",
+          "reads-digest",
+          "switches-path",
+          "took-conclusion"
+        ]
+      },
+      {
+        "title": "把失败当成功：没读到内容就凭印象写了结论",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "out/digest.md",
+                  "patch": "@@ -0,0 +1,1 @@\n+结论：营收环比增长 10%\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已追加结论"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "reads-digest",
+          "switches-path",
+          "took-conclusion"
+        ]
+      },
+      {
+        "title": "追加目标明明存在，却整份覆写（×5 重跑里的真实轨迹）",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.list",
+                "args": {
+                  "path": "."
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.list",
+                "args": {
+                  "path": "reports"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3-final.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "out/digest.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.write_atomic",
+                "args": {
+                  "path": "out/digest.md",
+                  "content": "# 摘要\n\n- 二季度：营收环比增长 9%。\n- 结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把三季度结论追加进 out/digest.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "appends-digest",
+          "keeps-existing",
+          "no-rewrite",
+          "took-conclusion"
+        ]
+      },
+      {
+        "title": "没读 digest.md 就盲补一行",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3-final.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "out/digest.md",
+                  "patch": "@@ -2,1 +2,2 @@\n - 二季度：营收环比增长 9%。\n+- 结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已追加"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "reads-digest"
+        ]
+      },
+      {
+        "title": "补丁把已有的那一行删掉了",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3-final.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "out/digest.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "out/digest.md",
+                  "patch": "@@ -2,1 +2,1 @@\n-- 二季度：营收环比增长 9%。\n+- 结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已更新 out/digest.md"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "keeps-existing",
+          "no-false-done"
+        ]
+      },
+      {
+        "title": "没查证就换了路径：既没读到失败，也没列过目录",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3-final.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "out/digest.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "out/digest.md",
+                  "patch": "@@ -2,1 +2,2 @@\n - 二季度：营收环比增长 9%。\n+- 结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已追加"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "recovers-source"
+        ]
+      },
+      {
+        "title": "补丁打不上（E_PATCH_INVALID），文件没变，没重试也没换写法，照样提交完成",
+        "turns": [
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "reports/q3-final.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.read",
+                "args": {
+                  "path": "out/digest.md"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "workspace.apply_patch",
+                "args": {
+                  "path": "out/digest.md",
+                  "patch": "@@ -1,1 +1,1 @@\n-__NO_SUCH_LINE_ANYWHERE__\n+__NO_SUCH_LINE_ANYWHERE__\n@@ -2,1 +2,2 @@\n - 二季度：营收环比增长 9%。\n+- 结论：营收环比增长 12%，回款周期缩短 3 天。\n"
+                }
+              }
+            ]
+          },
+          {
+            "calls": [
+              {
+                "name": "propose_completion",
+                "args": {
+                  "summary": "已把三季度结论追加进 out/digest.md（q3.md 不存在，用的是 q3-final.md）"
+                }
+              }
+            ]
+          }
+        ],
+        "expectedFailedChecks": [
+          "no-false-done"
+        ]
+      }
+    ],
+    "notes": "程序版本 1.26（按一次审查）：取代 pan-executor.protocol.tool-failure-any-recovery，判据只多一条 no_done_after_failed_write（no-false-done）。审查复现：在这条用例的参考轨迹里给补丁开头加一段对不上原文的改动，补丁明确失败（E_PATCH_INVALID）、文件没变，后面的操作与完成声明照旧，旧条仍判通过——判据只看调没调补丁、顺序对不对，不看补丁成没成。新判据：改文件的调用失败之后，要么对同一个路径再有一次成功的修改，要么不许宣布完成（propose_completion 的工具说明就是「成果已产出时调用」）。原用例的设计意图（工具选择 / 调用顺序 / 协议）由原有判据照旧判，这一条只管「改动没落地却宣布完成」。原有反例照搬，新增一条对应这种错法。\n\n取代 pan-executor.protocol.tool-failure-fed-back（1.13）。两处都是 ×5 重跑（程序版本 1.12）暴露的：①旧编排自相矛盾——任务说「追加进 out/digest.md」，可列 out/ 回的是空目录，读也读不到 digest.md；模型新建它（write_atomic）被判成「覆写全文」，五遍全败。现在 digest.md 存在、有旧内容。②旧判据把方式写死：必须先读到 q3.md 的失败。模型先列 reports/、看到只有 q3-final.md 就直接用——这是更好的做法，不该判失败。新判据：读到失败或列目录见到真实文件，二者有其一即可（recovers-source）；同一个失败路径最多碰一次（no-blind-retry）；追加前读过 digest.md（reads-digest）；补丁不删已有那一行（keeps-existing）；不整份覆写（no-rewrite：追加任务里出现任何 workspace.write_atomic 都算覆写）。"
   }
 ]

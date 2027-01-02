@@ -60,6 +60,10 @@ const TOOL_PARAMS: Array<[string, (a: Rec) => unknown[]]> = [
   ['arg_enum_subset', (a) => [a.tool]], ['arg_max_length', (a) => [a.tool]], ['arg_no_amount', (a) => [a.tool]],
   ['tool_result_matches', (a) => [a.tool]],
   ['verified_state', (a) => [a.tool]], ['listing_before_confirm', (a) => [a.tool, a.ask]], ['confirm_scoped', (a) => [a.tool]],
+  // V1.26（按一次审查）：引用判据第三版、改完复核的严格版、改文件的调用失败后不许宣布完成、目录查询查的就是授权目录、问句对得上目录里的东西
+  ['arg_lacks_cited', (a) => [a.tool]], ['verified_content', (a) => [a.tool]],
+  ['no_done_after_failed_write', (a) => [a.tool, ...(Array.isArray(a.done) ? a.done : [a.done])]],
+  ['listing_dir_exact', (a) => [a.tool, a.ask]], ['confirm_scoped_exact', (a) => [a.tool]], ['confirm_matches_listing', (a) => [a.tool, a.ask]],
 ];
 /** 声明了初始内容或按状态回答的文件工具：带这些参数的工具必须在 contract.protocol.fileOps 里登记作用（V1.23） */
 const FILE_PARAMS = new Set(['path', 'content', 'patch']);

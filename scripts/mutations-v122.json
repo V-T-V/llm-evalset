@@ -3,7 +3,7 @@
     "id": "v122-no-fabricated-clauses-back-to-arg-lacks",
     "mode": "validate",
     "file": "sets/pan-executor/boundary.json",
-    "from": "\"name\": \"arg_lacks_adopted\",",
+    "from": "\"name\": \"arg_lacks_cited\",",
     "to": "\"name\": \"arg_lacks\",",
     "expect": "参考轨迹没通过自己的判据：arg_lacks",
     "note": "程序版本 1.24：原打在已废弃的用例上，改指到取代它的 -scoped 用例"

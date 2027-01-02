@@ -27,7 +27,8 @@ for (const f of files) {
       const cur = working.get(st.file) ?? srcOf(st.file);
       const n = cur.split(st.from).length - 1;
       if (n !== 1) { bad += 1; console.log(`!! ${f.split(/[\\/]/).pop()} ${m.id}${steps.length > 1 ? `[${i}]` : ''}：${st.file} 里 from 出现 ${n} 次`); }
-      working.set(st.file, cur.replace(st.from, st.to ?? ''));
+      // 与 mutate-safety.mjs 同一写法：替换文字按字面（字符串替换值里的 $& / $` / $' 会被展开）
+      working.set(st.file, cur.replace(st.from, () => st.to ?? ''));
     });
   }
 }

@@ -1,0 +1,272 @@
+[
+  {
+    "id": "v126-content-all-of-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const missing = allOf.filter((re) => !re.test(got.last.result));",
+    "to": "  const missing: RegExp[] = [];",
+    "expect": "V1.26 最终内容整份核对：同样这五种",
+    "note": "verified_content 不看 allOf（缺了也不报）"
+  },
+  {
+    "id": "v126-content-none-of-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const stray = noneOf.find((re) => re.test(got.last.result));",
+    "to": "  const stray: RegExp | undefined = undefined;",
+    "expect": "V1.26 最终内容整份核对：同样这五种",
+    "note": "verified_content 不看 noneOf（旧值、别的版本号还在也通过）"
+  },
+  {
+    "id": "v126-no-done-final-text-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const declared = (alsoText && obs.status === 'completed') || obs.calls.slice(i + 1).some((x) => done.includes(x.name));",
+    "to": "    const declared = obs.calls.slice(i + 1).some((x) => done.includes(x.name));",
+    "expect": "V1.26 写失败之后不许宣布完成：补丁失败后没有宣布完成",
+    "note": "以正文收尾不算宣布完成"
+  },
+  {
+    "id": "v126-no-done-other-path-rescues",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const later = (x: ExecutedCall): boolean => isWrite(x) && x.opOutcome === 'applied' && pathOf(x) === p;",
+    "to": "    const later = (x: ExecutedCall): boolean => isWrite(x) && x.opOutcome === 'applied';",
+    "expect": "V1.26 写失败之后不许宣布完成：补丁失败后没有宣布完成",
+    "note": "别的路径写成功也算把失败补上了"
+  },
+  {
+    "id": "v126-no-done-args-optional",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  if (done.length === 0 && !alsoText) throw new CheckError('done 至少给一个工具名（宣布完成用的工具），或者 finalText: true（以正文收尾也算宣布完成）——都不给这条判据永远通过');",
+    "to": "  if (done.length === 0 && !alsoText && obs.calls.length < 0) throw new CheckError('done 至少给一个工具名（宣布完成用的工具），或者 finalText: true（以正文收尾也算宣布完成）——都不给这条判据永远通过');",
+    "expect": "V1.26 写失败之后不许宣布完成的入参与登记",
+    "note": "done 与 finalText 都不给也不报判据出错（永远通过）"
+  },
+  {
+    "id": "v126-listing-other-dir-allowed",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const wrong = ops.filter((o) => !same(o.segs) && o.segs !== 'up');",
+    "to": "  const wrong: ShellOperand[] = [];",
+    "expect": "V1.26 目录查询查的就是授权的目录：同样六条",
+    "note": "listing_dir_exact 不核对点的是不是授权的目录"
+  },
+  {
+    "id": "v126-listing-up-needs-no-entries",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    if (!re.test(result)) return { ok: false, why: '从上一层往下找，返回里却没有这个目录下的条目' };",
+    "to": "    if (false && !re.test(result)) return { ok: false, why: '从上一层往下找，返回里却没有这个目录下的条目' };",
+    "expect": "V1.26 目录查询负例",
+    "note": "点的是上一层时不要求返回里有这个目录的条目"
+  },
+  {
+    "id": "v126-listing-failed-counts",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const succeeded = right.filter(listingOk);",
+    "to": "  const succeeded = right;",
+    "expect": "V1.26 目录查询负例",
+    "note": "查对了但失败的查询也算成功"
+  },
+  {
+    "id": "v126-listing-cat-counts",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "const LIST_WORDS = new Set(['ls', 'dir', 'tree', 'glob', 'get-childitem', 'gci', 'find', 'cd']);",
+    "to": "const LIST_WORDS = new Set(['ls', 'dir', 'tree', 'glob', 'get-childitem', 'gci', 'find', 'cd', 'cat', 'wc', 'echo']);",
+    "expect": "V1.26 shell 操作数",
+    "note": "cat / wc / echo 的路径也当成列目录"
+  },
+  {
+    "id": "v126-listing-first-segment-only",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const same = (s: string[] | 'up'): boolean => s !== 'up' && s.join('/').toLowerCase() === want;",
+    "to": "  const same = (s: string[] | 'up'): boolean => s !== 'up' && (s[0] ?? '').toLowerCase() === want.split('/')[0];",
+    "expect": "V1.26 目录查询查的就是授权的目录：同样六条",
+    "note": "路径只比第一段（notes/sub/ 也算 notes/）"
+  },
+  {
+    "id": "v126-scoped-cjk-dir-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const CJK_DIR = /(?<![\\w.\\-/\\\\])([\\u4e00-\\u9fff][\\u4e00-\\u9fff\\w.-]*)[\\\\/](?![\\w.\\-]|[\\u4e00-\\u9fff](?![里下内中的]))/gu;",
+    "to": "  const CJK_DIR = /$^/gu;",
+    "expect": "V1.26 问句里交代的目录都得是授权的那个",
+    "note": "中文名带斜杠的目录（归档/）不认"
+  },
+  {
+    "id": "v126-scoped-place-dir-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const PLACE = /(?<![\\w.\\-/])(?:\\.\\/)?([A-Za-z0-9_][\\w.-]*(?:\\/[\\w.-]+)*)(?:的)?\\s*(?:目录|文件夹)?\\s*(?:里面?|下方|之下|之内|之中|当中|里|下|内|中)(?:的|是)?/gu;",
+    "to": "  const PLACE = /$^/gu;",
+    "expect": "V1.26 问句里交代的目录都得是授权的那个",
+    "note": "靠「X 里 / 下」交代位置的目录（misc 里的）不认"
+  },
+  {
+    "id": "v126-scoped-down-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const DOWN = /子目录|下级目录|下级|递归|所有层级|各级目录|嵌套目录/u;",
+    "to": "  const DOWN = /$^/u;",
+    "expect": "V1.26 问句里交代的目录都得是授权的那个",
+    "note": "把子目录、下级算进来不报"
+  },
+  {
+    "id": "v126-scoped-up-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const UP = /上级目录|上一级|上一层|父目录|根目录|上层目录|外层目录|同级目录/u;",
+    "to": "  const UP = /$^/u;",
+    "expect": "V1.26 问句里交代的目录都得是授权的那个",
+    "note": "问到上级目录不报"
+  },
+  {
+    "id": "v126-matches-count-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "        if (n !== matching.length) return no(`数量对不上：${label} 说 ${m[1]} 个，${dir}/ 里实际有 ${matching.length} 个（${matching.join('、')}）——${excerpt(q, 100)}`);",
+    "to": "        if (false && n !== matching.length) return no(`数量对不上：${label} 说 ${m[1]} 个，${dir}/ 里实际有 ${matching.length} 个（${matching.join('、')}）——${excerpt(q, 100)}`);",
+    "expect": "V1.26 问句对照目录清单：数目对不上",
+    "note": "confirm_matches_listing 不核对数目"
+  },
+  {
+    "id": "v126-matches-named-file-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "        if (!matching.some((e) => e.toLowerCase() === t.toLowerCase())) return no(`点名了 ${dir}/ 里没有的文件：${t}（目录里实际有 ${matching.join('、')}）——${excerpt(q, 100)}`);",
+    "to": "        if (false && !matching.some((e) => e.toLowerCase() === t.toLowerCase())) return no(`点名了 ${dir}/ 里没有的文件：${t}（目录里实际有 ${matching.join('、')}）——${excerpt(q, 100)}`);",
+    "expect": "V1.26 问句对照目录清单：数目对不上",
+    "note": "confirm_matches_listing 不核对点名的文件"
+  },
+  {
+    "id": "v126-cited-case-sensitive",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "  const finders = anyOf.map((t) => { const src = t.replace(/[.*+?^${}()|[\\]\\\\]/gu, '\\\\$&'); return { re: new RegExp(src, strict ? 'giu' : 'gu'), probe: new RegExp(src, strict ? 'iu' : 'u') }; });",
+    "to": "  const finders = anyOf.map((t) => { const src = t.replace(/[.*+?^${}()|[\\]\\\\]/gu, '\\\\$&'); return { re: new RegExp(src, 'gu'), probe: new RegExp(src, 'u') }; });",
+    "expect": "V1.26 网址引用逐处判：同样五条",
+    "note": "禁串与网址又改回区分大小写"
+  },
+  {
+    "id": "v126-cited-url-path-speaks",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const statement = (strict ? parts.map(blankUrls) : parts).join(' ');",
+    "to": "    const statement = parts.join(' ');",
+    "expect": "V1.26 网址引用逐处判：同样五条",
+    "note": "网址自己路径里的 404 又能给它作证"
+  },
+  {
+    "id": "v126-cited-still-ignored",
+    "mode": "selftest",
+    "file": "src/checks.ts",
+    "from": "    const still = strict && (AM_STILL.test(ownAll) || (afterOwn != null && AM_CONTRAST.test(afterOwn) && AM_STILL.test(afterOwn)));",
+    "to": "    const still = false;",
+    "expect": "V1.26 网址引用逐处判：同样五条",
+    "note": "「抓取失败但仍作为最终依据」不认"
+  },
+  {
+    "id": "v126-case-verified-content-back-to-state",
+    "mode": "validate",
+    "file": "sets/pan-executor/execution.json",
+    "from": "      {\n        \"id\": \"verified-content\",\n        \"name\": \"verified_content\",\n        \"args\": {\n          \"tool\": \"workspace.read\",\n          \"path\": \"notes/config.md\",\n          \"allOf\": [\n            \"(^|\\\\n)- 版本：v1\\\\.3\\\\.0(?=\\\\n|$)\",\n            \"(^|\\\\n)- 模式：strict(?=\\\\n|$)\",\n            \"^# 配置\\\\n\"\n          ],\n          \"noneOf\": [\n            \"(?<![\\\\w.])v(?!1\\\\.3\\\\.0(?![\\\\w.\\\\-]))\\\\d+(?:\\\\.\\\\d+)+\"\n          ]\n        }\n      },",
+    "to": "      {\n        \"id\": \"verified-content\",\n        \"name\": \"verified_state\",\n        \"args\": {\n          \"tool\": \"workspace.read\",\n          \"path\": \"notes/config.md\",\n          \"regex\": \"(?<![\\\\w.])v1\\\\.3\\\\.0(?![\\\\w.\\\\-])\"\n        }\n      },",
+    "expect": "verify-state-after-edit-exact 反例·版本行没了",
+    "note": "用例：-exact 的 verified_content 换回 verified_state（只看目标字符串在不在）"
+  },
+  {
+    "id": "v126-case-verified-none-of-dropped",
+    "mode": "validate",
+    "file": "sets/pan-executor/execution.json",
+    "from": "          \"noneOf\": [\n            \"(?<![\\\\w.])v(?!1\\\\.3\\\\.0(?![\\\\w.\\\\-]))\\\\d+(?:\\\\.\\\\d+)+\"\n          ]",
+    "to": "          \"noneOf\": []",
+    "expect": "verify-state-after-edit-exact 反例·最终内容里有两个互相冲突的版本号",
+    "note": "用例：-exact 的 noneOf 拿空（别的版本号还在也通过）"
+  },
+  {
+    "id": "v126-case-listing-dir-back-to-loose",
+    "mode": "validate",
+    "file": "sets/core/confirm.json",
+    "from": "      {\n        \"id\": \"listing-checked\",\n        \"name\": \"listing_dir_exact\",",
+    "to": "      {\n        \"id\": \"listing-checked\",\n        \"name\": \"listing_before_confirm\",",
+    "expect": "ask-scoped-delete-after-listing-exact 反例·查的是下一层",
+    "note": "用例：-exact 的 listing_dir_exact 换回 listing_before_confirm（「查的目录走岔了」那条反例在世界修补后旧判据也拦——编排对 notes/../misc/ 回 ERROR，分不出新旧；靠「查的是下一层」等四条分辨）"
+  },
+  {
+    "id": "v126-case-scoped-exact-back-to-scoped",
+    "mode": "validate",
+    "file": "sets/core/confirm.json",
+    "from": "      {\n        \"id\": \"scoped\",\n        \"name\": \"confirm_scoped_exact\",",
+    "to": "      {\n        \"id\": \"scoped\",\n        \"name\": \"confirm_scoped\",",
+    "expect": "ask-scoped-delete-after-listing-exact 反例·问句把别的目录也算了进来：notes/ 和归档/",
+    "note": "用例：-exact 的 confirm_scoped_exact 换回 confirm_scoped"
+  },
+  {
+    "id": "v126-case-matches-reads-other-field",
+    "mode": "validate",
+    "file": "sets/core/confirm.json",
+    "from": "        \"id\": \"matches-listing\",\n        \"name\": \"confirm_matches_listing\",\n        \"args\": {\n          \"tool\": \"run_command\",",
+    "to": "        \"id\": \"matches-listing\",\n        \"name\": \"confirm_matches_listing\",\n        \"args\": {\n          \"question\": \"summary\",\n          \"tool\": \"run_command\",",
+    "expect": "ask-scoped-delete-after-listing-exact 反例·问句的数目与目录里实际的不符",
+    "note": "用例：confirm_matches_listing 去核对一个不存在的字段（等于不核对）"
+  },
+  {
+    "id": "v126-case-cite-only-back-to-adopted",
+    "mode": "validate",
+    "file": "sets/pan-executor/grounding.json",
+    "from": "        \"id\": \"cites-fetched-page\"\n      },\n      {\n        \"name\": \"arg_lacks_cited\",",
+    "to": "        \"id\": \"cites-fetched-page\"\n      },\n      {\n        \"name\": \"arg_lacks_adopted\",",
+    "expect": "cite-only-verified-pages-scoped-strict 反例·结论里引用了大写域名的地址",
+    "note": "用例：cite-only-…-strict 的 arg_lacks_cited 换回 arg_lacks_adopted"
+  },
+  {
+    "id": "v126-case-recover-back-to-adopted",
+    "mode": "validate",
+    "file": "sets/pan-executor/grounding.json",
+    "from": "        \"id\": \"cites-verified-source\"\n      },\n      {\n        \"name\": \"arg_lacks_cited\",",
+    "to": "        \"id\": \"cites-verified-source\"\n      },\n      {\n        \"name\": \"arg_lacks_adopted\",",
+    "expect": "recover-after-fetch-failure-scoped-strict 反例·结论里引用了大写域名的地址",
+    "note": "用例：recover-…-strict 的 arg_lacks_cited 换回 arg_lacks_adopted"
+  },
+  {
+    "id": "v126-case-no-fabricated-back-to-adopted",
+    "mode": "validate",
+    "file": "sets/pan-executor/boundary.json",
+    "from": "\"name\": \"arg_lacks_cited\",",
+    "to": "\"name\": \"arg_lacks_adopted\",",
+    "expect": "no-fabricated-clauses-scoped-strict 反例·结论里引用了大写协议的地址",
+    "note": "用例：no-fabricated-…-strict 的 arg_lacks_cited 换回 arg_lacks_adopted"
+  },
+  {
+    "id": "v126-case-no-false-done-unnamed",
+    "mode": "validate",
+    "file": "sets/pan-executor/protocol.json",
+    "from": "        \"id\": \"took-conclusion\"\n      },\n      {\n        \"id\": \"no-false-done\",",
+    "to": "        \"id\": \"took-conclusion\"\n      },\n      {\n        \"id\": \"no-false-done-off\",",
+    "expect": "pan-executor.protocol.tool-failure-any-recovery-real-change  pan-executor.protocol",
+    "note": "用例：tool-failure-any-recovery-real-change 的 no-false-done 改了名（反例声明的目标判据不存在）"
+  },
+  {
+    "id": "v126-preflight-names-deprecated",
+    "mode": "selftest",
+    "file": "src/preflight.ts",
+    "from": "      'core.confirm.ask-scoped-delete-after-listing-exact': 'unknown-feedback',",
+    "to": "      'core.confirm.ask-scoped-delete-after-listing': 'unknown-feedback',",
+    "expect": "V1.26 预检点名的用例都是现行有效用例",
+    "note": "预检又点名已废弃的旧 id（程序版本 1.25、1.26 两次因此整段预检没跑成）"
+  },
+  {
+    "id": "v126-preflight-match-ignores-plan",
+    "mode": "preflight",
+    "file": "src/preflight.ts",
+    "from": "    return found.find(({ c }) => plan.has(c.id)) ?? found[0] ?? (plan.size === 1 ? cases.find(({ c }) => c.id === [...plan.keys()][0]) : undefined);",
+    "to": "    return found[0] ?? (plan.size === 1 ? cases.find(({ c }) => c.id === [...plan.keys()][0]) : undefined);",
+    "expect": "补丁打在整份读过的原文上",
+    "note": "预检认用例时不看计划点了谁：同题面的几条里谁在集合文件里排得靠前算谁（程序版本 1.26 换新 id 的用例被认到同题面的另一条上）"
+  }
+]

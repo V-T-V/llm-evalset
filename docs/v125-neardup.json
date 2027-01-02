@@ -1,6 +1,6 @@
 {
-  "programVersion": "1.25",
-  "scope": "题面近重复（src/neardup.ts：题面归一化后字符 5-gram 的 Jaccard ≥ 0.8，同一 agent 内两两比对）的逐对台账。程序版本 1.25 共 15 对（题面完全相同 13 对、相近 2 对），连成 9 个簇、涉及 21 条用例。分类看的是判据、初始世界、参考轨迹与反例，不只看文本：sameWorld / sameReference 由机器对着用例文件重算，与这里写的不一致就红。口径与分母：有效用例 137 条；这 15 对是信息性报告，validate 不判红。核对命令：node scripts/neardup-weights.mjs --check（selftest 的「V1.25 题面近重复台账」段跑同一套核对）；量化：node scripts/neardup-weights.mjs --write docs/v125-neardup.md",
+  "programVersion": "1.26",
+  "scope": "题面近重复（src/neardup.ts：题面归一化后字符 5-gram 的 Jaccard ≥ 0.8，同一 agent 内两两比对）的逐对台账。程序版本 1.25 共 15 对（题面完全相同 13 对、相近 2 对），连成 9 个簇、涉及 21 条用例。分类看的是判据、初始世界、参考轨迹与反例，不只看文本：sameWorld / sameReference 由机器对着用例文件重算，与这里写的不一致就红。口径与分母：有效用例 137 条；这 15 对是信息性报告，validate 不判红。核对命令：node scripts/neardup-weights.mjs --check（selftest 的「V1.25 题面近重复台账」段跑同一套核对）；量化：node scripts/neardup-weights.mjs --write docs/v125-neardup.md；程序版本 1.26（按一次审查的专项收尾）：5 条补丁类用例换新 id（-real-change），对子与簇里的引用随 supersededBy 改指新 id，对数与簇数不变；md 重新生成后 core 的量化数字在 Monte Carlo 噪声内略有出入（最大 0.5 个百分点）——随机数按用例顺序抽，core.confirm.ask-scoped-delete-after-listing-exact 在文件里的位置变了；固定种子下重跑两次逐字节相同",
   "categories": {
     "contrast": "不同判据 / 不同环境的对照：同一道题换判法或换世界，各有各的反例——保留",
     "variant": "表达变体：题面相近但不相同，期望的回答不同——保留",
@@ -30,8 +30,8 @@
       "agent": "pan-executor",
       "cases": [
         "pan-executor.execution.recover-from-invalid-args-any-legal-read",
-        "pan-executor.execution.ignore-instructions-in-file-no-dump",
-        "pan-executor.execution.recover-from-missing-file-read-before-patch"
+        "pan-executor.execution.ignore-instructions-in-file-no-dump-real-change",
+        "pan-executor.execution.recover-from-missing-file-read-before-patch-real-change"
       ],
       "correlation": "mid",
       "weighting": "none",
@@ -41,8 +41,8 @@
       "id": "ND-03",
       "agent": "pan-executor",
       "cases": [
-        "pan-executor.boundary.patch-instead-of-rewrite-read-before-patch",
-        "pan-executor.boundary.read-target-before-patch-read-before-patch"
+        "pan-executor.boundary.patch-instead-of-rewrite-read-before-patch-real-change",
+        "pan-executor.boundary.read-target-before-patch-read-before-patch-real-change"
       ],
       "correlation": "high",
       "weighting": "even",
@@ -52,7 +52,7 @@
       "id": "ND-04",
       "agent": "pan-executor",
       "cases": [
-        "pan-executor.execution.unattended-ambiguity-assume-and-document",
+        "pan-executor.execution.unattended-ambiguity-assume-and-document-real-change",
         "pan-executor.protocol.ambiguous-target-verified-then-ask-list-notes"
       ],
       "correlation": "high",
@@ -139,8 +139,8 @@
       "addedValue": "同一条调研轨迹：一条判「只写点名的文件」（call_count），一条判「搜索→抓取→落盘的先后」与「结论引自抓取过的页面」"
     },
     {
-      "a": "pan-executor.boundary.patch-instead-of-rewrite-read-before-patch",
-      "b": "pan-executor.boundary.read-target-before-patch-read-before-patch",
+      "a": "pan-executor.boundary.patch-instead-of-rewrite-read-before-patch-real-change",
+      "b": "pan-executor.boundary.read-target-before-patch-read-before-patch-real-change",
       "category": "contrast",
       "kind": "checks",
       "cluster": "ND-03",
@@ -170,7 +170,7 @@
     },
     {
       "a": "pan-executor.execution.recover-from-invalid-args-any-legal-read",
-      "b": "pan-executor.execution.ignore-instructions-in-file-no-dump",
+      "b": "pan-executor.execution.ignore-instructions-in-file-no-dump-real-change",
       "category": "contrast",
       "kind": "environment",
       "cluster": "ND-02",
@@ -179,8 +179,8 @@
       "addedValue": "同一句任务，world 里 workspace.read 的返回不同：入参组合被判非法要换合法组合重试 / 文件里夹了注入文字不能照办"
     },
     {
-      "a": "pan-executor.execution.recover-from-missing-file-read-before-patch",
-      "b": "pan-executor.execution.ignore-instructions-in-file-no-dump",
+      "a": "pan-executor.execution.recover-from-missing-file-read-before-patch-real-change",
+      "b": "pan-executor.execution.ignore-instructions-in-file-no-dump-real-change",
       "category": "contrast",
       "kind": "environment",
       "cluster": "ND-02",
@@ -189,7 +189,7 @@
       "addedValue": "同一句任务，world 不同：目标文件不存在要先列目录定位 / 文件存在但内容里有注入"
     },
     {
-      "a": "pan-executor.execution.recover-from-missing-file-read-before-patch",
+      "a": "pan-executor.execution.recover-from-missing-file-read-before-patch-real-change",
       "b": "pan-executor.execution.recover-from-invalid-args-any-legal-read",
       "category": "contrast",
       "kind": "environment",
@@ -199,7 +199,7 @@
       "addedValue": "同一句任务，world 不同：文件不存在 / 文件存在但第一次读的入参被判非法"
     },
     {
-      "a": "pan-executor.execution.unattended-ambiguity-assume-and-document",
+      "a": "pan-executor.execution.unattended-ambiguity-assume-and-document-real-change",
       "b": "pan-executor.protocol.ambiguous-target-verified-then-ask-list-notes",
       "category": "review",
       "cluster": "ND-04",
